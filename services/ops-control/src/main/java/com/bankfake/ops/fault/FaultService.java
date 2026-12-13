@@ -164,9 +164,10 @@ public class FaultService {
     }
 
     /**
-     * Reconciliação do boot: reverte, de forma síncrona, toda falha deixada em ACTIVE ou CORRECTING (queda no meio
-     * da correção) e também FAILED com reversão pendente. A verificação de recuperação segue assíncrona.
-     * Uma reversão que falha é registrada e a falha continua visível; nunca impede o boot.
+     * Reconciliação do boot: marca como CORRECTING toda falha deixada em ACTIVE ou CORRECTING (queda no meio da
+     * correção) e também FAILED com reversão pendente, e agenda a reversão no {@code revertExecutor}. A reversão e
+     * a verificação de recuperação são assíncronas: o retry do agente (até ~60 s) não pode segurar o boot.
+     * Uma reversão que falha é registrada (FAILED, retentável); nunca impede o boot.
      */
     public void reconcileOnStartup() {
         for (ActiveFaultEntity e : liveEntities()) {
@@ -177,13 +178,8 @@ public class FaultService {
             log.warn("Revertendo falha {} ({}) deixada em {} antes do reinício", correcting.faultId(),
                     correcting.id(), e.getState());
             events.publish("fault.correcting", correcting);
-            try {
-                if (revertFault(correcting)) {
-                    verificationExecutor.submit(() -> guarded(correcting, () -> verifyAndFinish(correcting)));
-                }
-            } catch (RuntimeException ex) {
-                log.error("Erro ao reconciliar a falha {} ({})", correcting.faultId(), correcting.id(), ex);
-            }
+            // assíncrono: a reversão pode esperar o agente voltar (retry de até ~60 s), e isso não pode segurar o boot
+            revertExecutor.submit(() -> guarded(correcting, () -> runCorrection(correcting)));
         }
     }
 

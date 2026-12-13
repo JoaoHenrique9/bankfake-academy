@@ -59,6 +59,23 @@ class FaultServiceTest {
     }
 
     @Test
+    void reconcileOnStartupDoesNotBlockWhileRevertWaitsForAgent() {
+        ActiveFault fault = service.inject("redis-down", Map.of(), null);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        redisDown.revertGate = gate; // revert preso, como um agente fora do ar com retry
+
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(3),
+                service::reconcileOnStartup);
+
+        assertThat(repository.findById(fault.id()).orElseThrow().getState()).isEqualTo(FaultState.CORRECTING);
+        assertThat(redisDown.reverted).hasValue(0);
+        gate.countDown();
+        await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                .isEqualTo(FaultState.RECOVERED));
+        assertThat(redisDown.reverted).hasValue(1);
+    }
+
+    @Test
     void injectPersistsActiveAndEmitsEvent() {
         ActiveFault fault = service.inject("redis-down", null, 60);
 

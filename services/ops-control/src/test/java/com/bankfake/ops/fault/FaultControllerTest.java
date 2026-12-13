@@ -42,6 +42,12 @@ class FaultControllerTest {
     }
 
     @Test
+    void livenessProbeIsExposedForTheComposeHealthcheck() throws Exception {
+        mvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
     void catalogListsDescriptors() throws Exception {
         mvc.perform(get("/api/faults/catalog"))
                 .andExpect(status().isOk())

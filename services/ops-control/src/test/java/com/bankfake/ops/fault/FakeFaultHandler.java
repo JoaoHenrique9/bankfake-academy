@@ -13,6 +13,8 @@ class FakeFaultHandler implements FaultHandler {
     final AtomicInteger reverted = new AtomicInteger();
     volatile boolean failOnInject;
     volatile boolean failOnRevert;
+    /** Quando definido, {@link #revert} bloqueia até a trava ser aberta (simula agente fora do ar com retry). */
+    volatile java.util.concurrent.CountDownLatch revertGate;
     private final FaultDescriptor descriptor;
     private final Set<String> keys;
 
@@ -27,6 +29,11 @@ class FakeFaultHandler implements FaultHandler {
         reverted.set(0);
         failOnInject = false;
         failOnRevert = false;
+        java.util.concurrent.CountDownLatch gate = revertGate;
+        revertGate = null;
+        if (gate != null) {
+            gate.countDown();
+        }
     }
 
     @Override
@@ -44,6 +51,14 @@ class FakeFaultHandler implements FaultHandler {
 
     @Override
     public void revert(Map<String, String> params) {
+        java.util.concurrent.CountDownLatch gate = revertGate;
+        if (gate != null) {
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         reverted.incrementAndGet();
         if (failOnRevert) {
             throw new IllegalStateException("docker indisponível");

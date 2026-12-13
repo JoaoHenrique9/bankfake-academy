@@ -64,6 +64,9 @@ groups:
           summary: "Lag alto no consumidor {{ $labels.consumergroup }} (topico {{ $labels.topic }})"
           description: "O grupo {{ $labels.consumergroup }} acumula {{ $value }} mensagens atrasadas no topico {{ $labels.topic }} ha 2 minutos. Esta regra so tem dados no perfil full (Kafka)."
 
+      # Janela de 90 s de proposito (nao subir para 5m): um alerta de increase() de contador fica firing ate a
+      # janela esvaziar, e o ops-control so da a falha por recuperada se nenhum alerta familia=causa estiver
+      # firing dentro da verificacao de 180 s. Com 5m a recuperacao seria impossivel; 90 s = 6 scrapes de 15 s.
       - alert: DLQCrescendo
         expr: increase(bankfake_dlq_total[90s]) > 0
         for: 0s

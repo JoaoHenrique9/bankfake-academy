@@ -26,7 +26,7 @@
   "kafka-down": {
     "profile": "full",
     "type": "prom-gauge",
-    "query": "sum(kafka_brokers) or vector(0)",
+    "query": "min(up{job=\"kafka-exporter\"})",
     "op": "<",
     "threshold": 1
   },

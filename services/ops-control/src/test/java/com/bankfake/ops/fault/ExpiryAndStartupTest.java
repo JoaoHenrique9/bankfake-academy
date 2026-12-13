@@ -31,8 +31,6 @@ import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.web.context.WebServerInitializedEvent;
-import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -96,30 +94,6 @@ class ExpiryAndStartupTest {
         Sleeper fakeSleeper(MutableClock clock) {
             return clock::advance;
         }
-
-        /** Registra quantas reversões já tinham rodado quando o servidor web abriu a porta. */
-        @Bean
-        WebStartProbe webStartProbe(FakeFaultHandler redisDown, FakeFaultHandler kafkaDown) {
-            return new WebStartProbe(redisDown, kafkaDown);
-        }
-    }
-
-    static class WebStartProbe implements ApplicationListener<WebServerInitializedEvent> {
-        final FakeFaultHandler redis;
-        final FakeFaultHandler kafka;
-        volatile int redisRevertsAtWebStart = -1;
-        volatile int kafkaRevertsAtWebStart = -1;
-
-        WebStartProbe(FakeFaultHandler redis, FakeFaultHandler kafka) {
-            this.redis = redis;
-            this.kafka = kafka;
-        }
-
-        @Override
-        public void onApplicationEvent(WebServerInitializedEvent event) {
-            redisRevertsAtWebStart = redis.reverted.get();
-            kafkaRevertsAtWebStart = kafka.reverted.get();
-        }
     }
 
     @MockitoBean DockerGateway docker;
@@ -127,7 +101,6 @@ class ExpiryAndStartupTest {
     @Autowired FaultService service;
     @Autowired ActiveFaultRepository repository;
     @Autowired MutableClock clock;
-    @Autowired WebStartProbe probe;
     @Autowired FakeFaultHandler redisDown;
 
     @BeforeEach
@@ -152,9 +125,7 @@ class ExpiryAndStartupTest {
 
     @Test
     void startupRevertsLeftoverActiveFaults() {
-        // as duas linhas (ACTIVE e CORRECTING) já tinham sido revertidas quando o servidor web abriu a porta
-        assertThat(probe.redisRevertsAtWebStart).isEqualTo(1);
-        assertThat(probe.kafkaRevertsAtWebStart).isEqualTo(1);
+        // a reversão do boot é assíncrona (não segura o boot); as duas linhas (ACTIVE e CORRECTING) terminam RECOVERED
         await().untilAsserted(() -> {
             assertThat(repository.findById("left-active").orElseThrow().getState()).isEqualTo(FaultState.RECOVERED);
             assertThat(repository.findById("left-correcting").orElseThrow().getState())

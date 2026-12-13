@@ -54,6 +54,8 @@ TRAFFIC_PID=""
 SSE_PID=""
 WORK_DIR=""
 SSE_FILE=""
+FAULT_INJECTED=0 # 1 depois da primeira injecao e ate o DELETE /api/faults final: cleanup deve reverter
+CLEANED=0
 
 ok()   { PASS=$((PASS + 1)); echo "OK   $1"; }
 fail() { FAILS=$((FAILS + 1)); echo "FAIL $1: $2"; }
@@ -91,11 +93,25 @@ check_deps() {
   fi
 }
 
+# Roda no EXIT (inclusive o que o `exit` de on_signal dispara). Idempotente: so age na 1a chamada.
+# Se o script foi interrompido com uma falha injetada, reverte tudo no ops-control antes de sair.
 cleanup() {
+  [ "$CLEANED" = 1 ] && return 0
+  CLEANED=1
+  if [ "$FAULT_INJECTED" = 1 ] && [ "$DRY_RUN" != "1" ]; then
+    echo "Revertendo falhas injetadas (DELETE $OPS_URL/api/faults)..." >&2
+    curl -s --max-time 30 -o /dev/null -X DELETE "$OPS_URL/api/faults" || true
+    FAULT_INJECTED=0
+  fi
   [ -n "$TRAFFIC_PID" ] && kill "$TRAFFIC_PID" 2>/dev/null || true
   [ -n "$SSE_PID" ] && kill "$SSE_PID" 2>/dev/null || true
   [ -n "$WORK_DIR" ] && rm -rf "$WORK_DIR"
   return 0
+}
+
+on_signal() { # $1 = codigo de saida (128 + sinal); o EXIT trap faz a limpeza
+  echo "Interrompido: limpando antes de sair" >&2
+  exit "$1"
 }
 
 # --- consultas ---------------------------------------------------------------------------------
@@ -291,6 +307,7 @@ run_fault() { # $1 = faultId
   fi
 
   t0=$SECONDS
+  FAULT_INJECTED=1 # marca antes do POST: uma interrupcao durante a injecao tambem reverte
   resp=$(curl -s --max-time 60 -w '\n%{http_code}' -X POST "$OPS_URL/api/faults" \
          -H 'Content-Type: application/json' -d "$body") || resp=$'\n000'
   code=$(tail -n1 <<<"$resp")
@@ -347,6 +364,8 @@ main() {
   SSE_FILE="$WORK_DIR/events.sse"
   : > "$SSE_FILE"
   trap cleanup EXIT
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
   sse_start
   start_traffic
   [ "$DRY_RUN" = "1" ] || sleep 10 # deixa o trafego de fundo aparecer no Prometheus antes da primeira linha de base
@@ -365,6 +384,7 @@ main() {
 
   # nunca deixar falha viva
   curl -s --max-time 30 -o /dev/null -X DELETE "$OPS_URL/api/faults" || true
+  FAULT_INJECTED=0
 
   echo "Resumo ($MODE): $PASS OK, $FAILS FAIL, $SKIPS SKIP"
   if [ "$DRY_RUN" = "1" ]; then echo "(DRY_RUN: nada foi executado de verdade)"; exit 0; fi

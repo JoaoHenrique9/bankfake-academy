@@ -151,6 +151,8 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/accounts": return self.send(201, {"id": "acc-1"})
         self.send(200, {})
     def do_DELETE(self):
+        if self.path == "/api/faults" and len(sys.argv) > 2:
+            with open(sys.argv[2], "a") as f: f.write("revert-all\n")
         if self.path.startswith("/api/faults/"):
             with lock: state["recovered"].append(self.path.rsplit("/", 1)[1])
         self.send(202, {})
@@ -206,6 +208,21 @@ else
   t "chaos sinal que nao aparece -> rc 1" 1 "$CHAOS_RC"
   t "chaos sinal que nao aparece -> FAIL por falha" 2 "$(grep -c '^FAIL ' <<<"$out")"
   t "chaos so roda as falhas de ONLY" 0 "$(grep -c 'packet-loss' <<<"$out")"
+fi
+
+# interrupcao: SIGTERM no meio de uma falha deve reverter tudo (DELETE /api/faults) e sair com rc != 0
+if ! ss -ltn 2>/dev/null | grep -qE ":$CHAOS_PORT "; then
+  REVERT_LOG="$STUB/revert.log"; : > "$REVERT_LOG"
+  python3 "$STUB/chaos-mock.py" "$CHAOS_PORT" "$REVERT_LOG" & mpid=$!
+  sleep 1
+  env OPS_URL=http://127.0.0.1:$CHAOS_PORT PROM_URL=http://127.0.0.1:$CHAOS_PORT GATEWAY_URL=http://127.0.0.1:$CHAOS_PORT \
+      LOKI_URL=http://127.0.0.1:$CHAOS_PORT SIGNALS_FILE="$STUB/signals-hard.json" SIGNAL_TIMEOUT=60 SIGNAL_INTERVAL=1 \
+      SETTLE=0 ONLY=http-500 "$DIR/chaos-e2e.sh" full >"$STUB/chaos-int.out" 2>&1 & cpid=$!
+  sleep 14 # 10 s de aquecimento do trafego + injecao + 1o poll do sinal
+  kill -TERM "$cpid" 2>/dev/null; wait "$cpid"; INT_RC=$?
+  kill $mpid 2>/dev/null; wait $mpid 2>/dev/null
+  t "chaos interrompido (SIGTERM) -> rc 143" 143 "$INT_RC"
+  t "chaos interrompido reverte falhas (DELETE /api/faults, 1 vez)" 1 "$(grep -c revert-all "$REVERT_LOG")"
 fi
 
 # --- dry-run ---
