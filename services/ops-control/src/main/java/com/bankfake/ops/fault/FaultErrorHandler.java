@@ -19,6 +19,11 @@ public class FaultErrorHandler {
         return problem(HttpStatus.NOT_FOUND, "Recurso não encontrado", ex.getMessage());
     }
 
+    @ExceptionHandler(FaultInvalidParamException.class)
+    public ProblemDetail invalid(FaultInvalidParamException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "Parâmetro inválido", ex.getMessage());
+    }
+
     @ExceptionHandler(FaultInjectionException.class)
     public ProblemDetail injectionFailed(FaultInjectionException ex) {
         return problem(HttpStatus.BAD_GATEWAY, "Injeção falhou", ex.getMessage());

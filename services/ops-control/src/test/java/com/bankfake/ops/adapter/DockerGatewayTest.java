@@ -158,14 +158,15 @@ class DockerGatewayTest {
     }
 
     @Test
-    void removePumbaTargetingRemovesOnlyPumbasCitingTheService() {
+    void removePumbaTargetingMatchesTargetLabelExactly() {
         Container mine = mock(Container.class);
         when(mine.getId()).thenReturn("p1");
-        when(mine.getCommand()).thenReturn("pumba netem --duration 10m loss --percent 30 bankfake-transfer-service-1");
-        Container other = mock(Container.class);
-        when(other.getId()).thenReturn("p2");
-        when(other.getCommand()).thenReturn("pumba netem --duration 2s delay bankfake-ops-control-1");
-        when(list.exec()).thenReturn(List.of(mine, other));
+        when(mine.getLabels()).thenReturn(Map.of("bankfake.pumba", "true", "bankfake.pumba.target", "transfer-service"));
+        Container extra = mock(Container.class);
+        when(extra.getId()).thenReturn("p2");
+        when(extra.getLabels()).thenReturn(
+                Map.of("bankfake.pumba", "true", "bankfake.pumba.target", "transfer-service-extra"));
+        when(list.exec()).thenReturn(List.of(mine, extra));
         RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
         when(docker.removeContainerCmd("p1")).thenReturn(rm);
 
@@ -173,6 +174,7 @@ class DockerGatewayTest {
 
         verify(docker).removeContainerCmd("p1");
         verify(docker, never()).removeContainerCmd("p2");
+        verify(list).withLabelFilter(List.of("bankfake.pumba=true", "bankfake.pumba.target=transfer-service"));
     }
 
     @Test

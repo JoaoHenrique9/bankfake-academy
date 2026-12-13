@@ -3,6 +3,7 @@ package com.bankfake.ops.fault.catalog;
 import com.bankfake.ops.adapter.PoisonPublisher;
 import com.bankfake.ops.fault.FaultDescriptor;
 import com.bankfake.ops.fault.FaultHandler;
+import com.bankfake.ops.fault.FaultInvalidParamException;
 import java.util.Map;
 import java.util.Set;
 
@@ -23,8 +24,26 @@ public class DlqGrowthFault implements FaultHandler {
     }
 
     @Override
+    public void validate(Map<String, String> params) {
+        count(params);
+    }
+
+    @Override
     public void inject(Map<String, String> params) {
-        publisher.publish(Integer.parseInt(params.get("count").trim()));
+        publisher.publish(count(params));
+    }
+
+    private static int count(Map<String, String> params) {
+        String raw = params.get("count");
+        try {
+            int n = Integer.parseInt(raw == null ? "" : raw.trim());
+            if (n >= 1 && n <= 1000) {
+                return n;
+            }
+        } catch (NumberFormatException e) {
+            // cai na mensagem abaixo
+        }
+        throw new FaultInvalidParamException("count deve ser um inteiro entre 1 e 1000");
     }
 
     @Override

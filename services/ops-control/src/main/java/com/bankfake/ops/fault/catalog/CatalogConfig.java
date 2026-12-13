@@ -216,7 +216,7 @@ public class CatalogConfig {
         return new PumbaFault(meta("packet-loss", "Perda de pacotes",
                 "O Pumba descarta uma parte dos pacotes de rede do container do transfer-service.",
                 Layer.NETWORK, Profile.full, new FaultParam("percent", "Perda (%)", "30")), docker,
-                (p, target) -> docker.netemLossArgs(PumbaFault.LIFETIME, intParam(p, "percent"), target));
+                (p, target, d) -> docker.netemLossArgs(d, intParam(p, "percent"), target));
     }
 
     @Bean
@@ -226,7 +226,7 @@ public class CatalogConfig {
                 Layer.NETWORK, Profile.full,
                 new FaultParam("timeMs", "Atraso (ms)", "500"),
                 new FaultParam("jitterMs", "Variação (ms)", "100")), docker,
-                (p, target) -> docker.netemDelayArgs(PumbaFault.LIFETIME, longParam(p, "timeMs"),
+                (p, target, d) -> docker.netemDelayArgs(d, longParam(p, "timeMs"),
                         longParam(p, "jitterMs"), target));
     }
 

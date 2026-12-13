@@ -303,10 +303,31 @@ class CatalogTest {
         when(docker.containerName("transfer-service")).thenReturn("bankfake-transfer-service-1");
         when(docker.netemLossArgs(any(), eq(30), eq("bankfake-transfer-service-1")))
                 .thenReturn(List.of("netem", "loss"));
-        when(docker.runPumba(anyList(), any(Duration.class))).thenReturn("pumba-1");
+        when(docker.runPumba(anyList(), any(Duration.class), eq("transfer-service"))).thenReturn("pumba-1");
         inject("packet-loss");
         verify(docker).netemLossArgs(Duration.ofMinutes(10), 30, "bankfake-transfer-service-1");
-        verify(docker).runPumba(List.of("netem", "loss"), Duration.ofMinutes(10));
+        verify(docker).runPumba(List.of("netem", "loss"), Duration.ofMinutes(10), "transfer-service");
+    }
+
+    @Test
+    void pumbaUsesFaultDurationWhenGiven() {
+        when(docker.containerName("transfer-service")).thenReturn("c1");
+        when(docker.netemLossArgs(any(), eq(30), eq("c1"))).thenReturn(List.of("netem", "loss"));
+        Map<String, String> params = new java.util.HashMap<>(defaults("packet-loss"));
+        params.put("_durationSeconds", "90");
+        byId.get("packet-loss").inject(params);
+        verify(docker).netemLossArgs(Duration.ofSeconds(90), 30, "c1");
+        verify(docker).runPumba(List.of("netem", "loss"), Duration.ofSeconds(90), "transfer-service");
+    }
+
+    @Test
+    void dlqGrowthRejectsCountOutOfRange() {
+        for (String bad : List.of("0", "1001", "-3", "abc", "")) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                    () -> byId.get("dlq-growth").validate(Map.of("count", bad)))
+                    .isInstanceOf(com.bankfake.ops.fault.FaultInvalidParamException.class);
+        }
+        byId.get("dlq-growth").validate(Map.of("count", "1000"));
     }
 
     @Test
@@ -319,7 +340,7 @@ class CatalogTest {
     @Test
     void packetLossRevertRemovesPumbaContainer() {
         when(docker.containerName("transfer-service")).thenReturn("c1");
-        when(docker.runPumba(anyList(), any(Duration.class))).thenReturn("pumba-1");
+        when(docker.runPumba(anyList(), any(Duration.class), eq("transfer-service"))).thenReturn("pumba-1");
         inject("packet-loss");
         revert("packet-loss");
         verify(docker).removePumba("pumba-1");

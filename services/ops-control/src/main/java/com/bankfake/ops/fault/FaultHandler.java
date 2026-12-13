@@ -17,6 +17,10 @@ public interface FaultHandler {
         return Set.of(descriptor().id());
     }
 
+    /** Valida os parâmetros antes de qualquer registro; lança {@link FaultInvalidParamException} (HTTP 400). */
+    default void validate(Map<String, String> params) {
+    }
+
     /** Falhas auxiliares (ex.: regra de endpoint personalizada) não aparecem no catálogo. */
     default boolean listedInCatalog() {
         return true;

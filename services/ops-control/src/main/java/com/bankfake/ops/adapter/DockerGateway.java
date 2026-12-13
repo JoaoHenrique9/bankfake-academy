@@ -33,6 +33,7 @@ public class DockerGateway {
     static final String SERVICE_LABEL = "com.docker.compose.service";
     static final String PROJECT_LABEL = "com.docker.compose.project";
     static final String PUMBA_LABEL = "bankfake.pumba";
+    static final String PUMBA_TARGET_LABEL = "bankfake.pumba.target";
     private static final String SOCKET = "/var/run/docker.sock";
 
     private final DockerClient docker;
@@ -203,16 +204,30 @@ public class DockerGateway {
      * @param lifetime duração esperada, registrada no rótulo {@code bankfake.pumba.lifetime}
      */
     public String runPumba(List<String> args, Duration lifetime) {
+        return runPumba(args, lifetime, null);
+    }
+
+    /**
+     * Como {@link #runPumba(List, Duration)}, rotulando o container com {@code bankfake.pumba.target=<serviço>}
+     * (nome do serviço do compose) para a limpeza exata em {@link #removePumbaTargeting}.
+     */
+    public String runPumba(List<String> args, Duration lifetime, String targetService) {
         ensureImage(pumbaImage);
         var host = HostConfig.newHostConfig()
                 .withBinds(Bind.parse(SOCKET + ":" + SOCKET))
                 .withMemory(32L * 1024 * 1024)
                 .withAutoRemove(false);
+        Map<String, String> labels = new java.util.HashMap<>();
+        labels.put(PUMBA_LABEL, "true");
+        labels.put("bankfake.pumba.lifetime", formatDuration(lifetime));
+        if (targetService != null) {
+            labels.put(PUMBA_TARGET_LABEL, targetService);
+        }
         return dockerCall("iniciar o Pumba", () -> {
             var created = docker.createContainerCmd(pumbaImage)
                     .withCmd(new ArrayList<>(args))
                     .withHostConfig(host)
-                    .withLabels(Map.of(PUMBA_LABEL, "true", "bankfake.pumba.lifetime", formatDuration(lifetime)))
+                    .withLabels(labels)
                     .exec();
             docker.startContainerCmd(created.getId()).exec();
             log.info("Pumba {} iniciado: {}", created.getId(), args);
@@ -232,15 +247,16 @@ public class DockerGateway {
     }
 
     /**
-     * Remove todo container Pumba (rótulo {@code bankfake.pumba=true}) cujo comando cita o serviço alvo.
-     * Rede de segurança para quando o id guardado em memória se perdeu (reinício do ops-control).
+     * Remove todo container Pumba rotulado {@code bankfake.pumba=true} e {@code bankfake.pumba.target=<serviço>}
+     * (nome exato do serviço do compose). Rede de segurança para quando o id em memória se perdeu.
      */
     public void removePumbaTargeting(String service) {
         List<Container> pumbas = dockerCall("listar containers Pumba", () ->
                 docker.listContainersCmd().withShowAll(true)
-                        .withLabelFilter(List.of(PUMBA_LABEL + "=true")).exec());
+                        .withLabelFilter(List.of(PUMBA_LABEL + "=true", PUMBA_TARGET_LABEL + "=" + service)).exec());
         pumbas.stream()
-                .filter(c -> c.getCommand() != null && c.getCommand().contains(service))
+                .filter(c -> c.getLabels() != null && "true".equals(c.getLabels().get(PUMBA_LABEL))
+                        && service.equals(c.getLabels().get(PUMBA_TARGET_LABEL)))
                 .forEach(c -> removePumba(c.getId()));
     }
 

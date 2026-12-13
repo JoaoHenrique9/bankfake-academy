@@ -34,11 +34,18 @@ public class EndpointRuleController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "informe service e rule com direction, target e type");
         }
+        if (rule.id() != null && rule.id().startsWith("catalog-")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "ids de regra com prefixo catalog- são reservados ao catálogo");
+        }
+        if (rule.percent() < 0 || rule.percent() > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "percent deve estar entre 0 e 100");
+        }
         if (rule.id() == null || rule.id().isBlank()) {
             rule = new EndpointRule("custom-" + UUID.randomUUID(), rule.direction(), rule.method(), rule.target(),
                     rule.type(), rule.percent(), rule.status(), rule.latencyMs(), rule.jitterMs(), rule.expiresAt());
         }
-        return service.inject(CustomEndpointFault.ID, CustomEndpointFault.toParams(request.service(), rule),
+        return service.injectInternal(CustomEndpointFault.ID, CustomEndpointFault.toParams(request.service(), rule),
                 request.durationSeconds());
     }
 }

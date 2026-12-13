@@ -23,6 +23,8 @@ import org.springframework.stereotype.Service;
 public class FaultService {
 
     private static final Logger log = LoggerFactory.getLogger(FaultService.class);
+    /** Parâmetro reservado: duração pedida (s), repassada aos handlers e gravada com a falha. */
+    public static final String DURATION_PARAM = "_durationSeconds";
     private static final TypeReference<Map<String, String>> PARAMS = new TypeReference<>() { };
 
     private final Map<String, FaultHandler> handlers = new LinkedHashMap<>();
@@ -56,13 +58,28 @@ public class FaultService {
                 Set.of(FaultState.ACTIVE, FaultState.CORRECTING)).stream().map(this::toDto).toList();
     }
 
+    /** Caminho público (POST /api/faults): só aceita falhas listadas no catálogo. */
     public ActiveFault inject(String faultId, Map<String, String> params, Integer durationSeconds) {
+        FaultHandler handler = handlers.get(faultId);
+        if (handler == null || !handler.listedInCatalog()) {
+            throw new FaultNotFoundException("falha desconhecida: " + faultId);
+        }
+        return injectInternal(faultId, params, durationSeconds);
+    }
+
+    /** Caminho interno (ex.: regras de endpoint personalizadas): aceita também falhas fora do catálogo. */
+    public ActiveFault injectInternal(String faultId, Map<String, String> params, Integer durationSeconds) {
         FaultHandler handler = handlers.get(faultId);
         if (handler == null) {
             throw new FaultNotFoundException("falha desconhecida: " + faultId);
         }
         profileGuard.check(handler.descriptor());
         Map<String, String> effective = withDefaults(handler.descriptor(), params);
+        effective.remove(DURATION_PARAM);
+        if (durationSeconds != null && durationSeconds > 0) {
+            effective.put(DURATION_PARAM, String.valueOf(durationSeconds));
+        }
+        handler.validate(effective);
 
         ActiveFault created;
         synchronized (lock) {

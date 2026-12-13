@@ -101,4 +101,41 @@ class CatalogWiringTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("conflita com circuit-breaker-open ativa"));
     }
+
+    @Test
+    void customEndpointIsNotInjectableThroughPublicApi() throws Exception {
+        mvc.perform(post("/api/faults").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"faultId\":\"custom-endpoint\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void durationIsPersistedAsReservedParam() throws Exception {
+        mvc.perform(post("/api/faults").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"faultId\":\"dlq-growth\",\"durationSeconds\":120}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.params._durationSeconds").value("120"));
+    }
+
+    @Test
+    void dlqGrowthCountOutOfRangeIs400AndPersistsNothing() throws Exception {
+        mvc.perform(post("/api/faults").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"faultId\":\"dlq-growth\",\"params\":{\"count\":\"5000\"}}"))
+                .andExpect(status().isBadRequest());
+        assertThat(repository.count()).isZero();
+    }
+
+    @Test
+    void endpointRuleRejectsReservedIdAndBadPercent() throws Exception {
+        String base = "{\"service\":\"transfer-service\",\"rule\":{\"id\":\"%s\",\"direction\":\"INBOUND\","
+                + "\"target\":\"/x\",\"type\":\"STATUS\",\"percent\":%d,\"status\":500}}";
+        mvc.perform(post("/api/endpoint-rules").contentType(MediaType.APPLICATION_JSON)
+                        .content(base.formatted("catalog-http-500", 50)))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/endpoint-rules").contentType(MediaType.APPLICATION_JSON)
+                        .content(base.formatted("mine", 101)))
+                .andExpect(status().isBadRequest());
+        assertThat(repository.count()).isZero();
+    }
 }
