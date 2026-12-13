@@ -603,6 +603,29 @@ services:
       retries: 10
       start_period: 20s
 
+  # Runner dos scripts de teste (perfil "tools"): não sobe com a stack; roda sob demanda com
+  #   docker compose --profile tools run --rm runner scripts/chaos-e2e.sh full
+  # Fala com os serviços pelos nomes na rede do Compose e com o Docker pelo socket
+  # (docker compose exec/stats). Fica fora do orçamento de memória: só existe durante o teste.
+  runner:
+    profiles: ["tools"]
+    build:
+      context: docker/runner
+    image: bankfake/runner
+    working_dir: /work
+    volumes:
+      - .:/work
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      GATEWAY_URL: http://api-gateway:8080
+      OPS_URL: http://ops-control:8090
+      PROM_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
+      SWAGGER_HOST: service
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-bankfake}
+    mem_limit: 128m
+
 networks:
   default:
     name: bankfake

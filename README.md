@@ -32,8 +32,9 @@ e a RAM indicada acima. `make` é opcional (veja os equivalentes abaixo).
 
 ### Windows
 
-Os scripts em `scripts/` são bash: use **Git Bash** ou **WSL**, com `jq` e `curl` instalados.
-`make` é opcional; no PowerShell use diretamente o Docker Compose:
+Os scripts em `scripts/` são bash, mas você não precisa de Git Bash, `jq`, `curl` nem `make`:
+rode-os pelo container **runner** (veja "Rodar os testes em qualquer sistema" abaixo).
+No PowerShell, suba e derrube a stack direto com o Docker Compose:
 
 ```powershell
 docker compose --profile full up -d --build                          # completo
@@ -45,6 +46,26 @@ O perfil lite precisa de `BANKFAKE_PROFILE=lite` (o transfer-service o usa para 
 fraude/Kafka/banco externo). O `.env.lite` já define isso e `COMPOSE_PROJECT_NAME=bankfake`
 (os containers se chamam `bankfake-*`). Alternativa sem `--env-file`:
 `$env:BANKFAKE_PROFILE="lite"` (PowerShell) ou `export BANKFAKE_PROFILE=lite` (bash).
+
+### Rodar os testes em qualquer sistema (container runner)
+
+O serviço `runner` do Compose (perfil `tools`, imagem `docker/runner/Dockerfile`: Alpine com bash,
+curl, jq, gawk e Docker CLI) roda os scripts dentro do Docker. O mesmo comando funciona no
+PowerShell, no cmd, no Linux e no macOS; só é preciso o Docker. Com a stack no ar:
+
+```
+docker compose --profile tools run --rm runner scripts/smoke-e2e.sh full
+docker compose --profile tools run --rm runner scripts/chaos-e2e.sh full
+docker compose --profile tools run --rm runner scripts/measure-memory.sh full
+docker compose --profile tools run --rm -e ONLY=redis-down,cpu-spike runner scripts/chaos-e2e.sh full
+```
+
+Troque `full` por `lite` no perfil lite. O runner monta a pasta do projeto em `/work` e o socket
+do Docker (para `docker compose exec` no Kafka e `docker stats`), e acessa os serviços pelos nomes
+da rede do Compose (`api-gateway`, `ops-control`, `prometheus`, `loki`, `tempo`). Ele só existe
+durante o teste, então fica fora do orçamento de memória e da soma do `measure-memory.sh`. As falhas
+de rede (`packet-loss`, `network-delay`) são aplicadas pelo ops-control com o Pumba, não pelo
+runner: funcionam onde o kernel do Docker tem o módulo `sch_netem` (Docker Desktop/WSL2 tem).
 
 ```bash
 make up        # perfil completo (todos os serviços)
@@ -152,7 +173,7 @@ As imagens do Pumba são `gaiaadm/pumba:1.6.0` e `nicolaka/netshoot:v0.13`, conf
 ciclo completo: espera o sinal da falha aparecer (até 120 s), corrige, e espera o evento
 `fault.recovered` (até 180 s). Os sinais de cada falha ficam em `scripts/chaos-signals.json`. Para
 rodar só algumas falhas, use `ONLY` com ids separados por vírgula, por exemplo
-`ONLY=database-down,redis-down scripts/chaos-e2e.sh lite`. Pré-requisitos: `curl`, `jq`,
+`ONLY=database-down,redis-down scripts/chaos-e2e.sh lite`. Pelo runner, sem nada instalado: veja "Rodar os testes em qualquer sistema". Pré-requisitos no host: `curl`, `jq`,
 `awk`, `docker compose` e a stack já no ar.
 
 Cada falha imprime `OK`, `FAIL` ou `SKIP`; o código de saída é 1 se houver algum `FAIL`. `SKIP` não
