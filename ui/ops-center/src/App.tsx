@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Layout, type Screen } from './components/Layout';
+import { ChaosCenter } from './pages/ChaosCenter';
+import { Sandbox } from './pages/Sandbox';
 
 const TITLES: Record<Screen, string> = {
   sandbox: 'Sandbox',
@@ -23,7 +25,7 @@ export function App() {
   return (
     <Layout screen={screen}>
       <h1>{TITLES[screen]}</h1>
-      <p className="muted">Tela em construção.</p>
+      {screen === 'chaos' ? <ChaosCenter /> : <Sandbox />}
     </Layout>
   );
 }
