@@ -19,6 +19,9 @@ public class EndpointRuleController {
     public record CustomRuleRequest(String service, EndpointRule rule, Integer durationSeconds) {
     }
 
+    /** O id vai no caminho do {@code /chaos/rules/<id>}: nada de {@code ../} ou {@code /}. */
+    private static final java.util.regex.Pattern RULE_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,64}");
+
     private final FaultService service;
 
     public EndpointRuleController(FaultService service) {
@@ -37,6 +40,10 @@ public class EndpointRuleController {
         if (rule.id() != null && rule.id().startsWith("catalog-")) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "ids de regra com prefixo catalog- são reservados ao catálogo");
+        }
+        if (rule.id() != null && !rule.id().isBlank() && !RULE_ID.matcher(rule.id()).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "o id da regra deve ter de 1 a 64 caracteres: letras, números, '_' ou '-'");
         }
         if (rule.percent() < 0 || rule.percent() > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "percent deve estar entre 0 e 100");

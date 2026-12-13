@@ -153,7 +153,7 @@ ciclo completo: espera o sinal da falha aparecer (até 120 s), corrige, e espera
 `fault.recovered` (até 180 s). Os sinais de cada falha ficam em `scripts/chaos-signals.json`. Para
 rodar só algumas falhas, use `ONLY` com ids separados por vírgula, por exemplo
 `ONLY=database-down,redis-down scripts/chaos-e2e.sh lite`. Pré-requisitos: `curl`, `jq`,
-`docker compose` e a stack já no ar.
+`awk`, `docker compose` e a stack já no ar.
 
 Cada falha imprime `OK`, `FAIL` ou `SKIP`; o código de saída é 1 se houver algum `FAIL`. `SKIP` não
 é erro: a falha está indisponível no ambiente (`packet-loss` e `network-delay` precisam do módulo

@@ -6,7 +6,7 @@
 # Kafka 700m (full), banco externo simulado 150m (full), serviços Java 448m cada.
 # ops-control 320m (lite e full).
 # Somas de mem_limit (teto, não uso): full = 5266 MiB (alvo <= 5300); lite = 3040 MiB (alvo <= 3200).
-# (4930 + 320 e 2704 + 320.) O ops-center (16m) entra na Task 10: full 5266, lite 3040.
+# (4930 + 320 + 16 e 2704 + 320 + 16, com o ops-center de 16m.)
 
 name: bankfake
 

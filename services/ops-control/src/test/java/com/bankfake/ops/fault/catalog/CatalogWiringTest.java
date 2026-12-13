@@ -137,6 +137,9 @@ class CatalogWiringTest {
         mvc.perform(post("/api/endpoint-rules").contentType(MediaType.APPLICATION_JSON)
                         .content(base.formatted("mine", 101)))
                 .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/endpoint-rules").contentType(MediaType.APPLICATION_JSON)
+                        .content(base.formatted("../jvm/deadlock", 50)))
+                .andExpect(status().isBadRequest());
         assertThat(repository.count()).isZero();
     }
 }
