@@ -41,6 +41,17 @@ ops:
   pumba:
     image: gaiaadm/pumba:1.6.0
     tc-image: nicolaka/netshoot:v0.13
+  prometheus:
+    url: ${PROMETHEUS_URL:http://prometheus:9090}
+  recovery:
+    timeout-seconds: 180
+    interval-seconds: 5
+    consecutive: 3
+  expiry:
+    check-interval-ms: 5000
+  profile-services:
+    lite: postgres,redis,toxiproxy,account-service,transfer-service,api-gateway
+    full: postgres,redis,toxiproxy,account-service,transfer-service,api-gateway,kafka,fraud-service,statement-service,notification-service,external-bank-mock
   services:
     account-service:
       url: http://account-service:8081

@@ -8,4 +8,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface ActiveFaultRepository extends JpaRepository<ActiveFaultEntity, String> {
 
     List<ActiveFaultEntity> findByStateInOrderByStartedAt(Collection<FaultState> states);
+
+    List<ActiveFaultEntity> findByStateAndExpiresAtLessThanEqualOrderByStartedAt(FaultState state, long expiresAt);
 }

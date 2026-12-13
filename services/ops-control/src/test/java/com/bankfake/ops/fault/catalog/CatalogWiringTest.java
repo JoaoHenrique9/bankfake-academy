@@ -31,6 +31,7 @@ import org.springframework.test.web.servlet.MockMvc;
 /** Contexto completo com o catálogo real e adaptadores falsos: fiação, 22 itens e POST /api/endpoint-rules. */
 @SpringBootTest(properties = "ops.catalog.enabled=true")
 @AutoConfigureMockMvc
+@org.springframework.context.annotation.Import(com.bankfake.ops.fault.StubRecoveryConfig.class)
 class CatalogWiringTest {
 
     @DynamicPropertySource

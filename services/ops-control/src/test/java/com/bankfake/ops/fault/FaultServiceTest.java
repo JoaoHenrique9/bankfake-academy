@@ -23,7 +23,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest
-@Import(FakeHandlersConfig.class)
+@Import({FakeHandlersConfig.class, StubRecoveryConfig.class})
 class FaultServiceTest {
 
     @DynamicPropertySource
@@ -37,6 +37,7 @@ class FaultServiceTest {
     @Autowired ActiveFaultRepository repository;
     @Autowired ObjectMapper mapper;
     @Autowired ProfileGuard profileGuard;
+    @Autowired com.bankfake.ops.recovery.RecoveryVerifier verifier;
     @Autowired FakeFaultHandler redisDown;
     @Autowired FakeFaultHandler kafkaDown;
     @Autowired FakeFaultHandler circuitBreakerOpen;
@@ -94,7 +95,7 @@ class FaultServiceTest {
     @Test
     void fullOnlyFaultInLiteIs409WithMessage() {
         FaultService lite = new FaultService(List.of(kafkaDown, redisDown), repository, events,
-                new ProfileGuard("lite"), mapper);
+                new ProfileGuard("lite"), mapper, verifier, java.time.Clock.systemUTC());
 
         assertThatThrownBy(() -> lite.inject("kafka-down", Map.of(), null))
                 .isInstanceOf(FaultConflictException.class)
@@ -154,5 +155,105 @@ class FaultServiceTest {
     void correctUnknownIdIsNotFound() {
         assertThatThrownBy(() -> service.correct("missing")).isInstanceOf(FaultNotFoundException.class);
         assertThat(Collections.unmodifiableList(publishedTypes())).isEmpty();
+    }
+
+    @Test
+    void revertFailureKeepsFaultVisibleLogsErrorAndRetryRerunsRevert() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(FaultService.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ActiveFault fault = service.inject("redis-down", Map.of(), null);
+            redisDown.failOnRevert = true;
+
+            service.correct(fault.id());
+
+            await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                    .isEqualTo(FaultState.FAILED));
+            assertThat(service.active()).singleElement().satisfies(a -> {
+                assertThat(a.id()).isEqualTo(fault.id());
+                assertThat(a.state()).isEqualTo(FaultState.FAILED);
+                assertThat(a.recovery().checks()).singleElement().satisfies(c -> {
+                    assertThat(c.name()).isEqualTo("revert");
+                    assertThat(c.ok()).isFalse();
+                });
+            });
+            assertThat(appender.list).anySatisfy(e -> {
+                assertThat(e.getLevel()).isEqualTo(ch.qos.logback.classic.Level.ERROR);
+                assertThat(e.getFormattedMessage()).contains("redis-down").contains(fault.id())
+                        .contains("docker indisponível");
+            });
+            assertThat(publishedTypes()).containsExactly("fault.injected", "fault.correcting", "fault.failed");
+
+            redisDown.failOnRevert = false;
+            service.correct(fault.id());
+
+            await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                    .isEqualTo(FaultState.RECOVERED));
+            assertThat(redisDown.reverted).hasValue(2);
+            assertThat(service.active()).isEmpty();
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void failedFaultStillConflictsAndIsCorrectedByCorrectAll() {
+        ActiveFault fault = service.inject("redis-down", Map.of(), null);
+        redisDown.failOnRevert = true;
+        service.correct(fault.id());
+        await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                .isEqualTo(FaultState.FAILED));
+
+        assertThatThrownBy(() -> service.inject("redis-down", Map.of(), null))
+                .isInstanceOf(FaultConflictException.class);
+
+        redisDown.failOnRevert = false;
+        service.correctAll();
+        await().untilAsserted(() -> assertThat(service.active()).isEmpty());
+    }
+
+    @Test
+    void injectFailureWithFailingRevertStaysVisible() {
+        redisDown.failOnInject = true;
+        redisDown.failOnRevert = true;
+
+        assertThatThrownBy(() -> service.inject("redis-down", Map.of(), null))
+                .isInstanceOf(FaultInjectionException.class);
+
+        assertThat(service.active()).singleElement().extracting(ActiveFault::state).isEqualTo(FaultState.FAILED);
+    }
+
+    @Test
+    void exceptionInsideCorrectionIsLoggedAndMarksFailed() {
+        ActiveFault fault = service.inject("redis-down", Map.of(), null);
+        org.mockito.Mockito.doAnswer(inv -> {
+            throw new IllegalStateException("prometheus quebrou");
+        }).when(verifier).await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        try {
+            service.correct(fault.id());
+
+            await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                    .isEqualTo(FaultState.FAILED));
+            await().untilAsserted(() -> assertThat(publishedTypes()).contains("fault.failed"));
+        } finally {
+            org.mockito.Mockito.doAnswer(StubRecoveryConfig.RECOVERED).when(verifier)
+                    .await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        }
+    }
+
+    @Test
+    void completeRecoveryWritesChecksStateAndEvent() {
+        ActiveFault fault = service.inject("redis-down", Map.of(), null);
+        var checks = List.of(new com.bankfake.ops.recovery.RecoveryCheck("containers", false, "redis"));
+
+        ActiveFault done = service.completeRecovery(fault.id(),
+                new com.bankfake.ops.recovery.RecoveryResult(false, checks));
+
+        assertThat(done.state()).isEqualTo(FaultState.RECOVERY_TIMEOUT);
+        assertThat(done.recovery().checks()).containsExactly(new ActiveFault.Check("containers", false, "redis"));
+        assertThat(repository.findById(fault.id()).orElseThrow().getRecoveryJson()).contains("redis");
+        assertThat(publishedTypes()).containsExactly("fault.injected", "fault.recovery_timeout");
     }
 }

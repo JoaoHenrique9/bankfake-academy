@@ -23,7 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(FakeHandlersConfig.class)
+@Import({FakeHandlersConfig.class, StubRecoveryConfig.class})
 class FaultControllerTest {
 
     @DynamicPropertySource

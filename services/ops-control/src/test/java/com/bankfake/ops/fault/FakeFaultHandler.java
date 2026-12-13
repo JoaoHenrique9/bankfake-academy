@@ -12,6 +12,7 @@ class FakeFaultHandler implements FaultHandler {
     final AtomicInteger injected = new AtomicInteger();
     final AtomicInteger reverted = new AtomicInteger();
     volatile boolean failOnInject;
+    volatile boolean failOnRevert;
     private final FaultDescriptor descriptor;
     private final Set<String> keys;
 
@@ -25,6 +26,7 @@ class FakeFaultHandler implements FaultHandler {
         injected.set(0);
         reverted.set(0);
         failOnInject = false;
+        failOnRevert = false;
     }
 
     @Override
@@ -43,6 +45,9 @@ class FakeFaultHandler implements FaultHandler {
     @Override
     public void revert(Map<String, String> params) {
         reverted.incrementAndGet();
+        if (failOnRevert) {
+            throw new IllegalStateException("docker indisponível");
+        }
     }
 
     @Override
