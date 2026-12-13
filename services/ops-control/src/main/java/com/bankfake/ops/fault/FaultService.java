@@ -40,14 +40,23 @@ public class FaultService {
     private final Clock clock;
     /** Nome da verificação gravada em {@code recovery} quando a reversão falha (marca o FAILED como ainda vivo). */
     static final String REVERT_CHECK = "revert";
-    /** Cada correção bloqueia uma thread até 180 s na verificação; o pool comporta várias ao mesmo tempo. */
-    private final ExecutorService correctionExecutor = Executors.newFixedThreadPool(8, r -> {
-        Thread t = new Thread(r, "fault-correction");
-        t.setDaemon(true);
-        return t;
-    });
+    /**
+     * Reversões rodam num pool próprio, sem limite fixo: são curtas e críticas para a segurança, então nunca podem
+     * esperar na fila atrás de verificações que bloqueiam até 180 s.
+     */
+    private final ExecutorService revertExecutor = Executors.newCachedThreadPool(daemon("fault-revert"));
+    /** Cada verificação bloqueia uma thread até 180 s; este pool limitado só executa verificações. */
+    private final ExecutorService verificationExecutor = Executors.newFixedThreadPool(8, daemon("fault-verification"));
     /** Serializa as transições de estado (checagem de conflito + gravação, e mudanças de estado). */
     private final Object lock = new Object();
+
+    private static java.util.concurrent.ThreadFactory daemon(String name) {
+        return r -> {
+            Thread t = new Thread(r, name);
+            t.setDaemon(true);
+            return t;
+        };
+    }
 
     public FaultService(List<FaultHandler> handlers, ActiveFaultRepository repository, OpsEvents events,
                         ProfileGuard profileGuard, ObjectMapper mapper, RecoveryVerifier verifier, Clock clock) {
@@ -170,7 +179,7 @@ public class FaultService {
             events.publish("fault.correcting", correcting);
             try {
                 if (revertFault(correcting)) {
-                    correctionExecutor.submit(() -> guarded(correcting, () -> verifyAndFinish(correcting)));
+                    verificationExecutor.submit(() -> guarded(correcting, () -> verifyAndFinish(correcting)));
                 }
             } catch (RuntimeException ex) {
                 log.error("Erro ao reconciliar a falha {} ({})", correcting.faultId(), correcting.id(), ex);
@@ -197,7 +206,7 @@ public class FaultService {
             return;
         }
         events.publish("fault.correcting", correcting);
-        correctionExecutor.submit(() -> guarded(correcting, () -> runCorrection(correcting)));
+        revertExecutor.submit(() -> guarded(correcting, () -> runCorrection(correcting)));
     }
 
     /** ACTIVE (e, na reconciliação, CORRECTING) ou FAILED pendente de reversão viram CORRECTING; outros: null. */
@@ -236,7 +245,7 @@ public class FaultService {
 
     private void runCorrection(ActiveFault fault) {
         if (revertFault(fault)) {
-            verifyAndFinish(fault);
+            verificationExecutor.submit(() -> guarded(fault, () -> verifyAndFinish(fault)));
         }
     }
 
@@ -262,9 +271,15 @@ public class FaultService {
     }
 
     private void verifyAndFinish(ActiveFault fault) {
-        RecoveryResult result = verifier.await(fault, checks -> events.publish("fault.correcting",
-                new ActiveFault(fault.id(), fault.faultId(), fault.params(), fault.startedAt(), fault.expiresAt(),
-                        FaultState.CORRECTING, toRecovery(checks))));
+        RecoveryResult result = verifier.await(fault, checks -> {
+            try {
+                events.publish("fault.correcting", new ActiveFault(fault.id(), fault.faultId(), fault.params(),
+                        fault.startedAt(), fault.expiresAt(), FaultState.CORRECTING, toRecovery(checks)));
+            } catch (RuntimeException e) {
+                log.warn("Não foi possível publicar o progresso da verificação de {} ({}): {}", fault.faultId(),
+                        fault.id(), e.getMessage(), e);
+            }
+        });
         completeRecovery(fault.id(), result);
     }
 

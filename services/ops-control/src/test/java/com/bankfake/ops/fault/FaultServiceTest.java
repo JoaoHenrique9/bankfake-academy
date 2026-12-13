@@ -256,4 +256,64 @@ class FaultServiceTest {
         assertThat(repository.findById(fault.id()).orElseThrow().getRecoveryJson()).contains("redis");
         assertThat(publishedTypes()).containsExactly("fault.injected", "fault.recovery_timeout");
     }
+
+    @Test
+    void tenConcurrentCorrectionsAllRevertBeforeAnyVerificationCompletes() throws Exception {
+        List<FakeFaultHandler> fakes = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            fakes.add(new FakeFaultHandler("f" + i, FaultDescriptor.Profile.lite, java.util.Set.of("k" + i)));
+        }
+        var blockingVerifier = org.mockito.Mockito.mock(com.bankfake.ops.recovery.RecoveryVerifier.class);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var verifications = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.doAnswer(inv -> {
+            verifications.incrementAndGet();
+            release.await();
+            return new com.bankfake.ops.recovery.RecoveryResult(true, List.of());
+        }).when(blockingVerifier).await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        FaultService svc = new FaultService(new ArrayList<FaultHandler>(fakes), repository, events,
+                new ProfileGuard("lite"), mapper, blockingVerifier, java.time.Clock.systemUTC());
+        try {
+            for (int i = 0; i < 10; i++) {
+                svc.inject("f" + i, Map.of(), null);
+            }
+            svc.correctAll();
+
+            await().untilAsserted(() -> assertThat(fakes).allSatisfy(f -> assertThat(f.reverted).hasValue(1)));
+            // o pool de verificação (8) está saturado e nenhuma verificação terminou
+            await().untilAsserted(() -> assertThat(verifications).hasValue(8));
+            assertThat(repository.findAll()).allSatisfy(e -> assertThat(e.getState()).isEqualTo(FaultState.CORRECTING));
+        } finally {
+            release.countDown();
+        }
+        await().untilAsserted(() -> assertThat(repository.findAll())
+                .allSatisfy(e -> assertThat(e.getState()).isEqualTo(FaultState.RECOVERED)));
+    }
+
+    @Test
+    void progressPublishFailureDoesNotAbortVerification() {
+        ActiveFault fault = service.inject("redis-down", Map.of(), null);
+        org.mockito.Mockito.doAnswer(inv -> {
+            java.util.function.Consumer<List<com.bankfake.ops.recovery.RecoveryCheck>> cb = inv.getArgument(1);
+            cb.accept(List.of(new com.bankfake.ops.recovery.RecoveryCheck("containers", true, "ok")));
+            return new com.bankfake.ops.recovery.RecoveryResult(true, List.of());
+        }).when(verifier).await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        // só o publish de progresso (com verificações) falha; o publish inicial de fault.correcting segue real
+        org.mockito.Mockito.doAnswer(inv -> {
+            if (!((ActiveFault) inv.getArgument(1)).recovery().checks().isEmpty()) {
+                throw new IllegalStateException("sse caiu");
+            }
+            return inv.callRealMethod();
+        }).when(events)
+                .publish(org.mockito.ArgumentMatchers.eq("fault.correcting"), org.mockito.ArgumentMatchers.any());
+        try {
+            service.correct(fault.id());
+
+            await().untilAsserted(() -> assertThat(repository.findById(fault.id()).orElseThrow().getState())
+                    .isEqualTo(FaultState.RECOVERED));
+        } finally {
+            org.mockito.Mockito.doAnswer(StubRecoveryConfig.RECOVERED).when(verifier)
+                    .await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        }
+    }
 }
