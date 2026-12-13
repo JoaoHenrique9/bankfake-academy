@@ -66,6 +66,17 @@ scrape_configs:
       - target_label: instance
         replacement: api-gateway
 
+  # Plano de controle: job separado, fora dos dashboards da fintech.
+  - job_name: ops-control
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["ops-control:8090"]
+        labels:
+          service: ops-control
+    relabel_configs:
+      - target_label: instance
+        replacement: ops-control
+
   - job_name: postgres-exporter
     static_configs:
       - targets: ["postgres-exporter:9187"]

@@ -85,6 +85,14 @@ variável no shell antes de subir a stack, e recrie os containers (`make down &&
 O api-gateway não tem o chaos-agent e não roteia `/chaos`: `/api/chaos/...` responde 404.
 As falhas de entrada miram os serviços de trás, diretamente, e não pelo gateway.
 
+## Aviso: socket do Docker (ops-control)
+
+**O ops-control controla containers da sua máquina; use só em laboratório local.** Ele monta
+`/var/run/docker.sock` e roda como root (`user: "0:0"` no Compose, porque o socket é `root:docker`
+no host) para parar/subir containers e lançar o Pumba. Quem alcança a porta 8090 (publicada só em
+127.0.0.1) ou o container tem, na prática, controle do Docker do host. Não exponha a porta nem use
+em máquinas compartilhadas ou de produção.
+
 ## Verificação ponta a ponta
 
 Pré-requisitos: `curl`, `jq` e `docker compose` no host; a stack já no ar.
@@ -110,11 +118,11 @@ Traces, logs e métricas levam alguns segundos para aparecer; o script faz polli
 total passar de 5,3 GB (`full`) ou 3,2 GB (`lite`). Os "GB" do orçamento são tratados como GiB
 (5,3 × 1024 = 5427,2 MiB e 3,2 × 1024 = 3276,8 MiB), a mesma base binária do `docker stats`.
 
-Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 4930 MiB** (alvo 5300),
-**lite = 2704 MiB** (alvo 3200). Composição: dados 272 (postgres 160, redis 64, toxiproxy 48);
+Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5250 MiB** (alvo 5300),
+**lite = 3024 MiB** (alvo 3200). Composição: dados 272 (postgres 160, redis 64, toxiproxy 48);
 serviços Java 448 cada (6 no full = 2688; 3 no lite = 1344); kafka 700 e banco externo simulado 150
 (só full); observabilidade 1120 no full / 1088 no lite (collector 96, tempo/loki/prometheus 256 cada,
-grafana 160, exporters 32 cada: 3 no full, 2 no lite).
+grafana 160, exporters 32 cada: 3 no full, 2 no lite); ops-control 320 (ambos; o ops-center, 16, entra na Task 10).
 
 Valores medidos (preencher após rodar nos dois perfis):
 
