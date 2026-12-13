@@ -24,11 +24,11 @@ public class PoisonPublisher {
     }
 
     public void publish(int count) {
-        List<CompletableFuture<?>> sends = new ArrayList<>();
-        for (int i = 1; i <= count; i++) {
-            sends.add(kafka.send(TOPIC, "poison-" + i, POISON));
-        }
         try {
+            List<CompletableFuture<?>> sends = new ArrayList<>();
+            for (int i = 1; i <= count; i++) {
+                sends.add(kafka.send(TOPIC, "poison-" + i, POISON));
+            }
             CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
         } catch (Exception e) {
             if (e instanceof InterruptedException) {

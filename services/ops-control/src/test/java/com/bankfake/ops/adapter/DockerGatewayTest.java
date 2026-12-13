@@ -27,6 +27,23 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.github.dockerjava.api.command.CreateContainerCmd;
+import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.command.InspectImageCmd;
+import com.github.dockerjava.api.command.PullImageCmd;
+import com.github.dockerjava.api.command.WaitContainerCmd;
+import com.github.dockerjava.api.command.WaitContainerResultCallback;
+import com.github.dockerjava.api.command.PullImageResultCallback;
+import com.github.dockerjava.api.exception.ConflictException;
+import com.github.dockerjava.api.exception.InternalServerErrorException;
+import com.github.dockerjava.api.exception.NotModifiedException;
+import com.github.dockerjava.api.exception.DockerClientException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.times;
 
 class DockerGatewayTest {
 
@@ -144,5 +161,174 @@ class DockerGatewayTest {
     void pumbaUnavailableUntilChecked() {
         assertThat(gateway.pumbaAvailable()).isFalse();
         assertThat(gateway.pumbaUnavailableReason()).isNotBlank();
+    }
+
+    // ---- mapeamento de exceções do docker-java ----
+
+    @Test
+    void conflictOnStopIsMappedToAdapterException() {
+        containers(container("pg", "postgres", "bankfake", "running"));
+        StopContainerCmd stop = mock(StopContainerCmd.class, RETURNS_SELF);
+        when(docker.stopContainerCmd("pg")).thenReturn(stop);
+        when(stop.exec()).thenThrow(new ConflictException("conflito"));
+
+        assertThatThrownBy(() -> gateway.stop("postgres"))
+                .isExactlyInstanceOf(AdapterException.class)
+                .hasCauseInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void serverErrorOnStartIsMappedToAdapterException() {
+        containers(container("pg", "postgres", "bankfake", "exited"));
+        StartContainerCmd start = mock(StartContainerCmd.class, RETURNS_SELF);
+        when(docker.startContainerCmd("pg")).thenReturn(start);
+        when(start.exec()).thenThrow(new InternalServerErrorException("boom"));
+
+        assertThatThrownBy(() -> gateway.start("postgres"))
+                .isExactlyInstanceOf(AdapterException.class)
+                .hasCauseInstanceOf(InternalServerErrorException.class);
+    }
+
+    @Test
+    void notModifiedOnStopAndStartStaysNoop() {
+        containers(container("pg", "postgres", "bankfake", "running"));
+        StopContainerCmd stop = mock(StopContainerCmd.class, RETURNS_SELF);
+        when(docker.stopContainerCmd("pg")).thenReturn(stop);
+        when(stop.exec()).thenThrow(new NotModifiedException("já parado"));
+        assertThatCode(() -> gateway.stop("postgres")).doesNotThrowAnyException();
+
+        containers(container("pg", "postgres", "bankfake", "exited"));
+        StartContainerCmd start = mock(StartContainerCmd.class, RETURNS_SELF);
+        when(docker.startContainerCmd("pg")).thenReturn(start);
+        when(start.exec()).thenThrow(new NotModifiedException("já iniciado"));
+        assertThatCode(() -> gateway.start("postgres")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void transportFailureOnListIsMappedToAdapterException() {
+        when(list.exec()).thenThrow(new RuntimeException("socket ausente"));
+
+        assertThatThrownBy(() -> gateway.find("postgres"))
+                .isExactlyInstanceOf(AdapterException.class)
+                .hasMessageContaining("socket ausente");
+        assertThatThrownBy(() -> gateway.isHealthy("postgres")).isExactlyInstanceOf(AdapterException.class);
+    }
+
+    @Test
+    void clientFailureOnInspectAndRemoveIsMapped() {
+        containers(container("pg", "postgres", "bankfake", "running"));
+        InspectContainerCmd inspect = mock(InspectContainerCmd.class);
+        when(inspect.exec()).thenThrow(new DockerClientException("falha"));
+        when(docker.inspectContainerCmd("pg")).thenReturn(inspect);
+        assertThatThrownBy(() -> gateway.isHealthy("postgres")).isExactlyInstanceOf(AdapterException.class);
+
+        RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
+        when(docker.removeContainerCmd("x")).thenReturn(rm);
+        when(rm.exec()).thenThrow(new InternalServerErrorException("boom"));
+        assertThatThrownBy(() -> gateway.removePumba("x")).isExactlyInstanceOf(AdapterException.class);
+    }
+
+    @Test
+    void missingContainerStaysContainerNotFound() {
+        containers();
+        assertThatThrownBy(() -> gateway.stop("postgres")).isInstanceOf(ContainerNotFoundException.class);
+    }
+
+    // ---- verificação do Pumba ----
+
+    private PullImageResultCallback stubImages(boolean pullCompletes) throws Exception {
+        InspectImageCmd inspectImage = mock(InspectImageCmd.class);
+        when(docker.inspectImageCmd(anyString())).thenReturn(inspectImage);
+        when(inspectImage.exec()).thenThrow(new NotFoundException("sem imagem"));
+        PullImageCmd pull = mock(PullImageCmd.class);
+        PullImageResultCallback cb = mock(PullImageResultCallback.class);
+        when(docker.pullImageCmd(anyString())).thenReturn(pull);
+        when(pull.start()).thenReturn(cb);
+        when(cb.awaitCompletion(anyLong(), any(TimeUnit.class))).thenReturn(pullCompletes);
+        return cb;
+    }
+
+    private WaitContainerResultCallback stubRun(Integer exit) {
+        containers(container("self", "ops-control", "bankfake", "running"));
+        CreateContainerCmd create = mock(CreateContainerCmd.class, RETURNS_SELF);
+        CreateContainerResponse created = mock(CreateContainerResponse.class);
+        when(created.getId()).thenReturn("pumba1");
+        when(create.exec()).thenReturn(created);
+        when(docker.createContainerCmd(anyString())).thenReturn(create);
+        StartContainerCmd start = mock(StartContainerCmd.class, RETURNS_SELF);
+        when(docker.startContainerCmd("pumba1")).thenReturn(start);
+        WaitContainerCmd wait = mock(WaitContainerCmd.class);
+        WaitContainerResultCallback cb = mock(WaitContainerResultCallback.class);
+        when(docker.waitContainerCmd("pumba1")).thenReturn(wait);
+        when(wait.start()).thenReturn(cb);
+        when(cb.awaitStatusCode(anyLong(), any(TimeUnit.class))).thenReturn(exit);
+        RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
+        when(docker.removeContainerCmd("pumba1")).thenReturn(rm);
+        return cb;
+    }
+
+    @Test
+    void checkPrePullsBothImagesAndMarksAvailable() throws Exception {
+        PullImageResultCallback pullCb = stubImages(true);
+        WaitContainerResultCallback waitCb = stubRun(0);
+
+        gateway.checkPumba();
+
+        assertThat(gateway.pumbaAvailable()).isTrue();
+        verify(docker, atLeastOnce()).pullImageCmd("gaiaadm/pumba:1.6.0");
+        verify(docker, atLeastOnce()).pullImageCmd("nicolaka/netshoot:v0.13");
+        verify(pullCb, atLeastOnce()).close();
+        verify(waitCb).awaitStatusCode(120, TimeUnit.SECONDS);
+        verify(waitCb).close();
+    }
+
+    @Test
+    void checkReportsClearReasonWhenPullDoesNotComplete() throws Exception {
+        stubImages(false);
+
+        gateway.checkPumba();
+
+        assertThat(gateway.pumbaAvailable()).isFalse();
+        assertThat(gateway.pumbaUnavailableReason()).contains("gaiaadm/pumba:1.6.0").contains("não terminou");
+        verify(docker, never()).createContainerCmd(anyString());
+    }
+
+    @Test
+    void checkReportsNonZeroExit() throws Exception {
+        stubImages(true);
+        stubRun(1);
+
+        gateway.checkPumba();
+
+        assertThat(gateway.pumbaAvailable()).isFalse();
+        assertThat(gateway.pumbaUnavailableReason()).contains("código 1");
+    }
+
+    @Test
+    void unavailablePumbaIsRecheckedInBackgroundAtMostEveryFiveMinutes() throws Exception {
+        gateway = new DockerGateway(docker, "bankfake", "gaiaadm/pumba:1.6.0", "nicolaka/netshoot:v0.13", true);
+        AtomicLong now = new AtomicLong(1_000);
+        gateway.nowMillis = now::get;
+        java.util.List<Runnable> queued = new java.util.ArrayList<>();
+        gateway.backgroundExecutor = queued::add;
+        stubImages(true);
+        stubRun(1);
+
+        assertThat(gateway.pumbaAvailable()).isFalse();   // nunca verificado: sem re-check
+        assertThat(queued).isEmpty();
+
+        gateway.checkPumba();                              // startup falha
+        now.addAndGet(60_000);
+        gateway.pumbaAvailable();
+        assertThat(queued).isEmpty();                      // < 5 min
+
+        now.addAndGet(5 * 60_000);
+        gateway.pumbaAvailable();
+        assertThat(queued).hasSize(1);                     // >= 5 min: agenda
+
+        stubRun(0);
+        queued.get(0).run();
+        assertThat(gateway.pumbaAvailable()).isTrue();
+        assertThat(queued).hasSize(1);                     // disponível: nada novo
     }
 }

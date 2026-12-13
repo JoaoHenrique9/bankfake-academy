@@ -12,7 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,6 +41,20 @@ public class DockerGateway {
     private final String tcImage;
     private final boolean checkOnStartup;
 
+    private static final long RECHECK_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5);
+    private static final int CHECK_WAIT_SECONDS = 120;
+    private static final int PULL_WAIT_SECONDS = 600;
+
+    /** Relógio e executor do re-check em segundo plano; substituíveis nos testes. */
+    LongSupplier nowMillis = System::currentTimeMillis;
+    Executor backgroundExecutor = r -> {
+        Thread t = new Thread(r, "pumba-recheck");
+        t.setDaemon(true);
+        t.start();
+    };
+    private final AtomicBoolean checking = new AtomicBoolean();
+    private volatile long lastCheckMillis;
+
     private volatile boolean pumbaAvailable;
     private volatile String pumbaReason = "ainda não verificado";
 
@@ -60,13 +78,15 @@ public class DockerGateway {
             log.info("Container de {} já está parado ({})", service, c.getState());
             return;
         }
-        try {
-            docker.stopContainerCmd(c.getId()).withTimeout(10).exec();
-        } catch (NotModifiedException e) {
-            log.info("Container de {} já estava parado", service);
-        } catch (NotFoundException e) {
-            log.info("Container de {} sumiu antes do stop", service);
-        }
+        dockerRun("parar o serviço " + service, () -> {
+            try {
+                docker.stopContainerCmd(c.getId()).withTimeout(10).exec();
+            } catch (NotModifiedException e) {
+                log.info("Container de {} já estava parado", service);
+            } catch (NotFoundException e) {
+                log.info("Container de {} sumiu antes do stop", service);
+            }
+        });
     }
 
     public void start(String service) {
@@ -75,13 +95,15 @@ public class DockerGateway {
             log.info("Container de {} já está em execução", service);
             return;
         }
-        try {
-            docker.startContainerCmd(c.getId()).exec();
-        } catch (NotModifiedException e) {
-            log.info("Container de {} já estava em execução", service);
-        } catch (NotFoundException e) {
-            throw new ContainerNotFoundException(service);
-        }
+        dockerRun("iniciar o serviço " + service, () -> {
+            try {
+                docker.startContainerCmd(c.getId()).exec();
+            } catch (NotModifiedException e) {
+                log.info("Container de {} já estava em execução", service);
+            } catch (NotFoundException e) {
+                throw new ContainerNotFoundException(service);
+            }
+        });
     }
 
     /** Em execução e, se houver healthcheck, saudável. Container inexistente não é saudável. */
@@ -92,16 +114,19 @@ public class DockerGateway {
         } catch (ContainerNotFoundException e) {
             return false;
         }
-        try {
-            InspectContainerResponse.ContainerState state = docker.inspectContainerCmd(c.getId()).exec().getState();
-            if (state == null || !Boolean.TRUE.equals(state.getRunning())) {
+        return dockerCall("inspecionar o serviço " + service, () -> {
+            try {
+                InspectContainerResponse.ContainerState state =
+                        docker.inspectContainerCmd(c.getId()).exec().getState();
+                if (state == null || !Boolean.TRUE.equals(state.getRunning())) {
+                    return false;
+                }
+                var health = state.getHealth();
+                return health == null || "healthy".equals(health.getStatus());
+            } catch (NotFoundException e) {
                 return false;
             }
-            var health = state.getHealth();
-            return health == null || "healthy".equals(health.getStatus());
-        } catch (NotFoundException e) {
-            return false;
-        }
+        });
     }
 
     public boolean allHealthy(Set<String> services) {
@@ -119,8 +144,9 @@ public class DockerGateway {
     }
 
     Container find(String service) {
-        List<Container> all = docker.listContainersCmd().withShowAll(true)
-                .withLabelFilter(List.of(SERVICE_LABEL + "=" + service)).exec();
+        List<Container> all = dockerCall("listar containers de " + service, () ->
+                docker.listContainersCmd().withShowAll(true)
+                        .withLabelFilter(List.of(SERVICE_LABEL + "=" + service)).exec());
         List<Container> matches = all.stream()
                 .filter(c -> c.getLabels() != null && service.equals(c.getLabels().get(SERVICE_LABEL)))
                 .toList();
@@ -133,6 +159,24 @@ public class DockerGateway {
                     .findFirst().orElse(matches.get(0));
         }
         return matches.get(0);
+    }
+
+    /** Converte qualquer falha do docker-java (exceto AdapterException) em AdapterException. */
+    private <T> T dockerCall(String action, Supplier<T> call) {
+        try {
+            return call.get();
+        } catch (AdapterException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new AdapterException("falha no Docker ao " + action + ": " + e.getMessage(), e);
+        }
+    }
+
+    private void dockerRun(String action, Runnable call) {
+        dockerCall(action, () -> {
+            call.run();
+            return null;
+        });
     }
 
     // ---- Pumba ----
@@ -159,31 +203,39 @@ public class DockerGateway {
      * @param lifetime duração esperada, registrada no rótulo {@code bankfake.pumba.lifetime}
      */
     public String runPumba(List<String> args, Duration lifetime) {
-        ensurePumbaImage();
+        ensureImage(pumbaImage);
         var host = HostConfig.newHostConfig()
                 .withBinds(Bind.parse(SOCKET + ":" + SOCKET))
                 .withMemory(32L * 1024 * 1024)
                 .withAutoRemove(false);
-        var created = docker.createContainerCmd(pumbaImage)
-                .withCmd(new ArrayList<>(args))
-                .withHostConfig(host)
-                .withLabels(Map.of(PUMBA_LABEL, "true", "bankfake.pumba.lifetime", formatDuration(lifetime)))
-                .exec();
-        docker.startContainerCmd(created.getId()).exec();
-        log.info("Pumba {} iniciado: {}", created.getId(), args);
-        return created.getId();
+        return dockerCall("iniciar o Pumba", () -> {
+            var created = docker.createContainerCmd(pumbaImage)
+                    .withCmd(new ArrayList<>(args))
+                    .withHostConfig(host)
+                    .withLabels(Map.of(PUMBA_LABEL, "true", "bankfake.pumba.lifetime", formatDuration(lifetime)))
+                    .exec();
+            docker.startContainerCmd(created.getId()).exec();
+            log.info("Pumba {} iniciado: {}", created.getId(), args);
+            return created.getId();
+        });
     }
 
     /** Remove o container Pumba, esteja ele rodando ou já terminado; inexistente é sucesso. */
     public void removePumba(String containerId) {
-        try {
-            docker.removeContainerCmd(containerId).withForce(true).exec();
-        } catch (NotFoundException e) {
-            log.info("Container Pumba {} já foi removido", containerId);
-        }
+        dockerRun("remover o Pumba " + containerId, () -> {
+            try {
+                docker.removeContainerCmd(containerId).withForce(true).exec();
+            } catch (NotFoundException e) {
+                log.info("Container Pumba {} já foi removido", containerId);
+            }
+        });
     }
 
+    /** Disponibilidade do Pumba; se indisponível, pode disparar um novo check em segundo plano (no máx. a cada 5 min). */
     public boolean pumbaAvailable() {
+        if (!pumbaAvailable) {
+            maybeRecheck();
+        }
         return pumbaAvailable;
     }
 
@@ -199,14 +251,34 @@ public class DockerGateway {
         }
     }
 
+    private void maybeRecheck() {
+        long last = lastCheckMillis;
+        if (!checkOnStartup || last == 0 || nowMillis.getAsLong() - last < RECHECK_INTERVAL_MS) {
+            return;
+        }
+        if (checking.get()) {
+            return;
+        }
+        try {
+            backgroundExecutor.execute(this::checkPumba);
+        } catch (RuntimeException e) {
+            log.warn("Não foi possível agendar o re-check do Pumba", e);
+        }
+    }
+
     /** Roda {@code netem delay 1ms --duration 2s} contra o próprio ops-control e guarda o resultado. */
     void checkPumba() {
+        if (!checking.compareAndSet(false, true)) {
+            return;
+        }
+        lastCheckMillis = nowMillis.getAsLong();
         String id = null;
         try {
+            ensureImage(pumbaImage);
+            ensureImage(tcImage);
             String self = selfContainerName();
             id = runPumba(netemDelayArgs(Duration.ofSeconds(2), 1, 0, self), Duration.ofSeconds(2));
-            Integer exit = docker.waitContainerCmd(id).start()
-                    .awaitStatusCode(30, TimeUnit.SECONDS);
+            Integer exit = awaitExit(id);
             if (exit != null && exit == 0) {
                 pumbaAvailable = true;
                 pumbaReason = null;
@@ -217,10 +289,15 @@ public class DockerGateway {
                 log.warn("Pumba indisponível: {}", pumbaReason);
             }
         } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             pumbaAvailable = false;
             pumbaReason = "o Pumba não pôde rodar: " + e.getMessage();
             log.warn("Pumba indisponível: {}", pumbaReason);
         } finally {
+            lastCheckMillis = nowMillis.getAsLong();
+            checking.set(false);
             if (id != null) {
                 try {
                     removePumba(id);
@@ -229,6 +306,16 @@ public class DockerGateway {
                 }
             }
         }
+    }
+
+    private Integer awaitExit(String id) {
+        return dockerCall("aguardar o Pumba " + id, () -> {
+            try (var callback = docker.waitContainerCmd(id).start()) {
+                return callback.awaitStatusCode(CHECK_WAIT_SECONDS, TimeUnit.SECONDS);
+            } catch (java.io.IOException e) {
+                throw new AdapterException("falha ao fechar a espera do Pumba " + id, e);
+            }
+        });
     }
 
     private String selfContainerName() {
@@ -243,17 +330,33 @@ public class DockerGateway {
         }
     }
 
-    private void ensurePumbaImage() {
-        try {
-            docker.inspectImageCmd(pumbaImage).exec();
-        } catch (NotFoundException e) {
-            log.info("Baixando a imagem {}", pumbaImage);
+    /** Garante a imagem localmente; baixa se faltar e falha com motivo claro se o pull não completar. */
+    private void ensureImage(String image) {
+        boolean present = dockerCall("inspecionar a imagem " + image, () -> {
             try {
-                docker.pullImageCmd(pumbaImage).start().awaitCompletion(120, TimeUnit.SECONDS);
+                docker.inspectImageCmd(image).exec();
+                return true;
+            } catch (NotFoundException e) {
+                return false;
+            }
+        });
+        if (present) {
+            return;
+        }
+        log.info("Baixando a imagem {}", image);
+        boolean done = dockerCall("baixar a imagem " + image, () -> {
+            try (var callback = docker.pullImageCmd(image).start()) {
+                return callback.awaitCompletion(PULL_WAIT_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
-                throw new AdapterException("interrompido ao baixar " + pumbaImage, ie);
+                throw new AdapterException("interrompido ao baixar " + image, ie);
+            } catch (java.io.IOException e) {
+                throw new AdapterException("falha ao fechar o download de " + image, e);
             }
+        });
+        if (!done) {
+            throw new AdapterException("o download da imagem " + image + " não terminou em "
+                    + PULL_WAIT_SECONDS + "s");
         }
     }
 }
