@@ -74,6 +74,17 @@ make down      # derruba tudo, inclusive serviços de perfil
 O arquivo `.env` contém apenas valores padrão não secretos. Ajustes locais
 ficam em `.env.local`, que não é versionado.
 
+## Token do caos
+
+O endpoint `/chaos` de cada serviço servlet (account, transfer, fraud, statement e
+notification) exige o header `X-Chaos-Token` com o valor de `CHAOS_TOKEN`; sem o token
+ou com um token errado a resposta é 401. O valor padrão está em `.env` e `.env.lite`
+(`troque-este-valor`). Para trocar, edite `CHAOS_TOKEN` nesses arquivos, ou exporte a
+variável no shell antes de subir a stack, e recrie os containers (`make down && make up`).
+
+O api-gateway não tem o chaos-agent e não roteia `/chaos`: `/api/chaos/...` responde 404.
+As falhas de entrada miram os serviços de trás, diretamente, e não pelo gateway.
+
 ## Verificação ponta a ponta
 
 Pré-requisitos: `curl`, `jq` e `docker compose` no host; a stack já no ar.

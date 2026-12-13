@@ -159,6 +159,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: account-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=account"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -195,6 +196,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: transfer-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=transfer"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -282,6 +284,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: fraud-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=fraud"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -318,6 +321,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: statement-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=statement"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -353,6 +357,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: notification-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=notification"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
