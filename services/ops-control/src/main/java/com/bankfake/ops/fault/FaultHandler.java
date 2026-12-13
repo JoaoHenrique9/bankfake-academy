@@ -1,0 +1,19 @@
+package com.bankfake.ops.fault;
+
+import java.util.Map;
+import java.util.Set;
+
+/** Um mecanismo de falha do catálogo. {@link #revert} deve ser idempotente. */
+public interface FaultHandler {
+
+    FaultDescriptor descriptor();
+
+    void inject(Map<String, String> params);
+
+    void revert(Map<String, String> params);
+
+    /** Duas falhas ativas com chaves em comum conflitam (mesmo alvo e mesmo mecanismo). */
+    default Set<String> conflictKeys(Map<String, String> params) {
+        return Set.of(descriptor().id());
+    }
+}

@@ -20,6 +20,7 @@
     <module>services/statement-service</module>
     <module>services/notification-service</module>
     <module>services/api-gateway</module>
+    <module>services/ops-control</module>
   </modules>
 
   <properties>

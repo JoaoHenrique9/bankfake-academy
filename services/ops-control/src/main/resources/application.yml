@@ -1,0 +1,34 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: ops-control
+  datasource:
+    url: jdbc:sqlite:${ops.db-path}
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      # SQLite admite um escritor por vez: uma conexão evita "database is locked"
+      maximum-pool-size: 1
+  jpa:
+    open-in-view: false
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      ddl-auto: none  # o esquema é do Flyway; o SQLite tem afinidade de tipos e não passa na validação do Hibernate
+  flyway:
+    enabled: true
+
+ops:
+  db-path: ${OPS_DB_PATH:/data/ops.db}
+
+bankfake:
+  profile: ${BANKFAKE_PROFILE:full}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      application: ops-control
