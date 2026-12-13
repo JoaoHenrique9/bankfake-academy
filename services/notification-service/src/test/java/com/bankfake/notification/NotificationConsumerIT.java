@@ -67,6 +67,9 @@ class NotificationConsumerIT {
     @Autowired
     MeterRegistry meters;
 
+    @Autowired
+    com.bankfake.chaos.jvm.ConsumerFailureFault consumerFailure;
+
     private void publish(TransferEvent event) throws Exception {
         publishRaw(event.eventId(), mapper.writeValueAsString(event));
     }
@@ -185,5 +188,30 @@ class NotificationConsumerIT {
 
         String prometheus = rest.getForObject("/actuator/prometheus", String.class);
         assertThat(prometheus).contains("bankfake_dlq_total").contains("bankfake_kafka_retries_total");
+    }
+
+    @Test
+    void consumerFailureChaosGoesThroughRetriesToDlq() throws Exception {
+        double retriesBefore = count("bankfake.kafka.retries");
+        double dlqBefore = count("bankfake.dlq");
+        String from = "acc-" + UUID.randomUUID();
+        String eventId = UUID.randomUUID().toString();
+        consumerFailure.start(Map.of());
+        try {
+            publish(event(eventId, "COMPLETED", from));
+            ConsumerRecord<String, String> dead = awaitDlqRecord(eventId);
+            assertThat(dead.value()).contains(eventId);
+            await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                assertThat(count("bankfake.kafka.retries") - retriesBefore).isGreaterThanOrEqualTo(3);
+                assertThat(count("bankfake.dlq") - dlqBefore).isGreaterThanOrEqualTo(1);
+            });
+            assertThat(notifications(from)).isEmpty();
+        } finally {
+            consumerFailure.stop();
+        }
+
+        String okFrom = "acc-" + UUID.randomUUID();
+        publish(event(UUID.randomUUID().toString(), "COMPLETED", okFrom));
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(notifications(okFrom)).hasSize(1));
     }
 }
