@@ -33,7 +33,7 @@ class ChaosAgentClientTest {
         server.start();
         var props = new AdapterProperties("s3cret",
                 Map.of("transfer-service", new AdapterProperties.Service("http://localhost:" + server.port())));
-        client = new ChaosAgentClient(props);
+        client = new ChaosAgentClient(props, java.time.Duration.ofMillis(10));
     }
 
     @AfterEach
@@ -89,5 +89,47 @@ class ChaosAgentClientTest {
         assertThatThrownBy(() -> client.reset("nao-existe"))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(server.getAllServeEvents()).isEmpty();
+    }
+
+    @Test
+    void revertWaitsForTheServiceToComeBackAfterItRestarted() {
+        // OOMKilled no meio da falha: o DELETE cai num processo morto e deve esperar o reinício (a regra some junto)
+        server.stubFor(delete(urlEqualTo("/chaos/rules/r1")).inScenario("restart")
+                .whenScenarioStateIs(com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED)
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER))
+                .willSetStateTo("up"));
+        server.stubFor(delete(urlEqualTo("/chaos/rules/r1")).inScenario("restart")
+                .whenScenarioStateIs("up").willReturn(aResponse().withStatus(404)));
+
+        assertThatCode(() -> client.deleteRule("transfer-service", "r1")).doesNotThrowAnyException();
+        server.verify(2, deleteRequestedFor(urlEqualTo("/chaos/rules/r1")));
+    }
+
+    @Test
+    void revertGivesUpWhenTheServiceNeverComesBack() {
+        server.stubFor(delete(urlEqualTo("/chaos/jvm/memory-leak"))
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+
+        assertThatThrownBy(() -> client.stopJvm("transfer-service", "memory-leak"))
+                .isInstanceOf(AdapterException.class).hasMessageContaining("falhou");
+        server.verify(ChaosAgentClient.REVERT_ATTEMPTS, deleteRequestedFor(urlEqualTo("/chaos/jvm/memory-leak")));
+    }
+
+    @Test
+    void injectionIsNotRetriedWhenTheConnectionFails() {
+        server.stubFor(put(urlEqualTo("/chaos/rules/r1"))
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+
+        assertThatThrownBy(() -> client.putRule("transfer-service", rule())).isInstanceOf(AdapterException.class);
+        server.verify(1, putRequestedFor(urlEqualTo("/chaos/rules/r1")));
+    }
+
+    @Test
+    void revertDoesNotRetryAnErrorResponse() {
+        server.stubFor(delete(urlEqualTo("/chaos/rules/r1")).willReturn(aResponse().withStatus(401)));
+
+        assertThatThrownBy(() -> client.deleteRule("transfer-service", "r1"))
+                .isInstanceOf(AdapterException.class).hasMessageContaining("401");
+        server.verify(1, deleteRequestedFor(urlEqualTo("/chaos/rules/r1")));
     }
 }
