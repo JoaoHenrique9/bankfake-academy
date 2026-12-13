@@ -167,7 +167,23 @@ class RecoveryVerifierTest {
         var lite = new RecoveryVerifier(docker, new PrometheusClient("http://localhost:" + prometheus.port()),
                 clock, d -> clock.advance(d), "lite", List.of("postgres"), List.of("postgres", "kafka"), 180, 5, 3);
         when(docker.isHealthy("kafka")).thenReturn(false);
+        stubQuery(RATIO_QUERY, EMPTY);
+        stubQuery(PrometheusClient.CAUSE_ALERTS_LITE_QUERY, EMPTY);
 
         assertThat(lite.await(fault).ok()).isTrue();
+    }
+
+    @Test
+    void liteProfileIgnoresAlertsThatOnlyApplyToTheFullProfile() {
+        // ServicoOpcionalForaDoAr (perfil=full) fica sempre disparado no lite; se contasse, nada recuperaria nunca
+        var lite = new RecoveryVerifier(docker, new PrometheusClient("http://localhost:" + prometheus.port()),
+                clock, d -> clock.advance(d), "lite", List.of("postgres"), List.of("postgres", "kafka"), 180, 5, 3);
+        assertThat(PrometheusClient.CAUSE_ALERTS_LITE_QUERY).contains("perfil!=\"full\"");
+        stubQuery(PrometheusClient.CAUSE_ALERTS_LITE_QUERY, EMPTY);
+        stubQuery(ALERTS_QUERY, "{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":"
+                + "[{\"metric\":{\"alertname\":\"ServicoOpcionalForaDoAr\"},\"value\":[1700000000,\"1\"]}]}}");
+
+        assertThat(lite.await(fault).ok()).isTrue();
+        assertThat(verifier.await(fault).ok()).isFalse(); // no full a mesma regra conta
     }
 }

@@ -32,6 +32,7 @@ public class RecoveryVerifier {
     private final Clock clock;
     private final Sleeper sleeper;
     private final Set<String> services;
+    private final boolean lite;
     private final Duration timeout;
     private final Duration interval;
     private final int consecutive;
@@ -47,7 +48,8 @@ public class RecoveryVerifier {
         this.prometheus = prometheus;
         this.clock = clock;
         this.sleeper = sleeper;
-        this.services = new LinkedHashSet<>("lite".equalsIgnoreCase(profile.trim()) ? lite : full);
+        this.lite = "lite".equalsIgnoreCase(profile.trim());
+        this.services = new LinkedHashSet<>(this.lite ? lite : full);
         this.timeout = Duration.ofSeconds(timeoutSeconds);
         this.interval = Duration.ofSeconds(intervalSeconds);
         this.consecutive = consecutive;
@@ -126,7 +128,7 @@ public class RecoveryVerifier {
 
     private RecoveryCheck causeAlerts() {
         try {
-            List<String> firing = prometheus.firingCauseAlerts();
+            List<String> firing = prometheus.firingCauseAlerts(lite);
             return firing.isEmpty() ? new RecoveryCheck("cause_alerts", true, "nenhum")
                     : new RecoveryCheck("cause_alerts", false, String.join(", ", firing));
         } catch (RuntimeException e) {

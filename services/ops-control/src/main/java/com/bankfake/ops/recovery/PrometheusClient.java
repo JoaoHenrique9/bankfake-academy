@@ -18,6 +18,9 @@ public class PrometheusClient {
             + " / sum(rate(http_server_requests_seconds_count[1m]))";
     static final String CAUSE_ALERTS_QUERY = "ALERTS{alertstate=\"firing\",familia=\"causa\"}";
 
+    /** No lite, alertas marcados {@code perfil="full"} (ServicoOpcionalForaDoAr) disparam sempre e não contam. */
+    static final String CAUSE_ALERTS_LITE_QUERY = "ALERTS{alertstate=\"firing\",familia=\"causa\",perfil!=\"full\"}";
+
     private final RestClient client;
 
     public PrometheusClient(@Value("${ops.prometheus.url:http://prometheus:9090}") String url) {
@@ -37,10 +40,10 @@ public class PrometheusClient {
         return Double.isNaN(value) ? OptionalDouble.empty() : OptionalDouble.of(value);
     }
 
-    /** Nomes dos alertas {@code firing} com {@code familia="causa"}. */
-    public List<String> firingCauseAlerts() {
+    /** Nomes dos alertas {@code firing} com {@code familia="causa"} (no lite, sem os de {@code perfil="full"}). */
+    public List<String> firingCauseAlerts(boolean liteProfile) {
         List<String> names = new ArrayList<>();
-        query(CAUSE_ALERTS_QUERY).forEach(r -> names.add(r.path("metric").path("alertname").asText("?")));
+        query(liteProfile ? CAUSE_ALERTS_LITE_QUERY : CAUSE_ALERTS_QUERY).forEach(r -> names.add(r.path("metric").path("alertname").asText("?")));
         return names;
     }
 
