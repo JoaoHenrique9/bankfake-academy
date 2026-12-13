@@ -81,7 +81,37 @@ class DockerGatewayTest {
         assertThat(gateway.find("postgres").getId()).isEqualTo("mine");
         assertThat(gateway.containerName("postgres")).isEqualTo("bankfake-postgres-1");
         verify(list, atLeastOnce()).withShowAll(true);
-        verify(list, atLeastOnce()).withLabelFilter(List.of("com.docker.compose.service=postgres"));
+        verify(list, atLeastOnce()).withLabelFilter(
+                List.of("com.docker.compose.service=postgres", "com.docker.compose.project=bankfake"));
+    }
+
+    @Test
+    void failsClosedWhenOnlyAnotherComposeProjectHasTheService() {
+        containers(container("other", "postgres", "outro", "running"));
+
+        assertThatThrownBy(() -> gateway.find("postgres")).isInstanceOf(ContainerNotFoundException.class);
+        assertThatThrownBy(() -> gateway.stop("postgres")).isInstanceOf(ContainerNotFoundException.class);
+        verify(docker, never()).stopContainerCmd(anyString());
+    }
+
+    @Test
+    void failsClosedWhenMoreThanOneContainerMatchesTheProject() {
+        containers(
+                container("a", "postgres", "bankfake", "running"),
+                container("b", "postgres", "bankfake", "exited"));
+
+        assertThatThrownBy(() -> gateway.find("postgres"))
+                .isInstanceOf(AdapterException.class)
+                .hasMessageContaining("mais de um container");
+    }
+
+    @Test
+    void blankComposeProjectDefaultsToBankfake() {
+        gateway = new DockerGateway(docker, "", "gaiaadm/pumba:1.6.0", "nicolaka/netshoot:v0.13", false);
+        containers(container("other", "postgres", "outro", "running"),
+                container("mine", "postgres", "bankfake", "running"));
+
+        assertThat(gateway.find("postgres").getId()).isEqualTo("mine");
     }
 
     @Test

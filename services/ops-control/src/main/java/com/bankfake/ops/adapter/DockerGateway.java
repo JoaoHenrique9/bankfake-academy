@@ -32,6 +32,7 @@ public class DockerGateway {
     private static final Logger log = LoggerFactory.getLogger(DockerGateway.class);
     static final String SERVICE_LABEL = "com.docker.compose.service";
     static final String PROJECT_LABEL = "com.docker.compose.project";
+    static final String DEFAULT_PROJECT = "bankfake";
     static final String PUMBA_LABEL = "bankfake.pumba";
     static final String PUMBA_TARGET_LABEL = "bankfake.pumba.target";
     private static final String SOCKET = "/var/run/docker.sock";
@@ -65,7 +66,7 @@ public class DockerGateway {
                          @Value("${ops.pumba.tc-image:nicolaka/netshoot:v0.13}") String tcImage,
                          @Value("${ops.pumba.check-on-startup:true}") boolean checkOnStartup) {
         this.docker = docker;
-        this.composeProject = composeProject;
+        this.composeProject = composeProject == null || composeProject.isBlank() ? DEFAULT_PROJECT : composeProject.trim();
         this.pumbaImage = pumbaImage;
         this.tcImage = tcImage;
         this.checkOnStartup = checkOnStartup;
@@ -144,20 +145,25 @@ public class DockerGateway {
         return names[0].startsWith("/") ? names[0].substring(1) : names[0];
     }
 
+    /**
+     * Acha o container do serviço <em>neste projeto Compose</em> (filtro no próprio Docker e de novo em memória).
+     * Falha fechado: sem container no projeto, {@link ContainerNotFoundException}; mais de um, {@link AdapterException}.
+     * Nunca cai para um container de outro projeto: o ops-control roda como root com o socket do Docker.
+     */
     Container find(String service) {
         List<Container> all = dockerCall("listar containers de " + service, () ->
                 docker.listContainersCmd().withShowAll(true)
-                        .withLabelFilter(List.of(SERVICE_LABEL + "=" + service)).exec());
+                        .withLabelFilter(List.of(SERVICE_LABEL + "=" + service, PROJECT_LABEL + "=" + composeProject))
+                        .exec());
         List<Container> matches = all.stream()
-                .filter(c -> c.getLabels() != null && service.equals(c.getLabels().get(SERVICE_LABEL)))
+                .filter(c -> c.getLabels() != null && service.equals(c.getLabels().get(SERVICE_LABEL))
+                        && composeProject.equals(c.getLabels().get(PROJECT_LABEL)))
                 .toList();
         if (matches.isEmpty()) {
             throw new ContainerNotFoundException(service);
         }
-        if (matches.size() > 1 && composeProject != null && !composeProject.isBlank()) {
-            return matches.stream()
-                    .filter(c -> composeProject.equals(c.getLabels().get(PROJECT_LABEL)))
-                    .findFirst().orElse(matches.get(0));
+        if (matches.size() > 1) {
+            throw new AdapterException("mais de um container de " + service + " no projeto " + composeProject);
         }
         return matches.get(0);
     }

@@ -33,7 +33,7 @@ spring:
 ops:
   db-path: ${OPS_DB_PATH:/data/ops.db}
   chaos-token: ${CHAOS_TOKEN:}
-  compose-project: ${COMPOSE_PROJECT_NAME:}
+  compose-project: ${COMPOSE_PROJECT_NAME:bankfake}
   docker:
     host: unix:///var/run/docker.sock
   toxiproxy:
