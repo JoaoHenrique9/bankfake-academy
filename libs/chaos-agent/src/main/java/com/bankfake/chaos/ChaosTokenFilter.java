@@ -23,14 +23,9 @@ public class ChaosTokenFilter extends OncePerRequestFilter {
         this.token = token == null ? "" : token;
     }
 
-    static boolean isChaosPath(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        return uri != null && (uri.equals("/chaos") || uri.startsWith("/chaos/"));
-    }
-
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !isChaosPath(request);
+        return !ChaosPaths.isChaos(request);
     }
 
     @Override

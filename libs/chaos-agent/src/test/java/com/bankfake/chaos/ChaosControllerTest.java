@@ -35,6 +35,21 @@ class ChaosControllerTest {
     }
 
     @Test
+    void nonCanonicalChaosPathsStillRequireToken() throws Exception {
+        for (String path : new String[] {"/chaos;x=1/state", "//chaos/state", "/chaos/state/", "/chaos/;x=1/state"}) {
+            // setRequestURI evita que o MockMvc interprete "//chaos" como autoridade da URL
+            mvc.perform(get("/").with(r -> {
+                r.setRequestURI(path);
+                return r;
+            })).andExpect(status().isUnauthorized());
+            mvc.perform(get("/").header("X-Chaos-Token", "errado").with(r -> {
+                r.setRequestURI(path);
+                return r;
+            })).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
     void rejectsMissingOrWrongToken() throws Exception {
         mvc.perform(get("/chaos/state")).andExpect(status().isUnauthorized());
         mvc.perform(get("/chaos/state").header("X-Chaos-Token", "errado")).andExpect(status().isUnauthorized())

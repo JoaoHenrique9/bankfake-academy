@@ -29,9 +29,7 @@ public class InboundChaosFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        return ChaosTokenFilter.isChaosPath(request)
-                || (uri != null && (uri.equals("/actuator") || uri.startsWith("/actuator/")));
+        return ChaosPaths.isChaos(request) || ChaosPaths.isActuator(request);
     }
 
     @Override
