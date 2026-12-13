@@ -19,6 +19,9 @@ public class ConnectionPoolFault implements JvmFault {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectionPoolFault.class);
 
+    private static final long STOP_DEADLINE_MS = 5000;
+    private static final long CANCEL_RETRY_MS = 100;
+
     private final DataSource dataSource;
     private final List<Holder> holders = new ArrayList<>();
 
@@ -56,14 +59,28 @@ public class ConnectionPoolFault implements JvmFault {
             toStop = new ArrayList<>(holders);
             holders.clear();
         }
-        toStop.forEach(Holder::cancel);
-        for (Holder h : toStop) {
-            try {
-                h.thread.join(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
+        // Statement.cancel() é no-op se chegar antes do execute: reenvia até cada thread terminar ou o prazo vencer.
+        long deadline = System.nanoTime() + STOP_DEADLINE_MS * 1_000_000L;
+        try {
+            while (System.nanoTime() < deadline) {
+                boolean anyAlive = false;
+                for (Holder h : toStop) {
+                    if (h.thread.isAlive()) {
+                        anyAlive = true;
+                        h.cancel();
+                    }
+                }
+                if (!anyAlive) {
+                    break;
+                }
+                Thread.sleep(CANCEL_RETRY_MS);
             }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (toStop.stream().anyMatch(h -> h.thread.isAlive())) {
+            log.warn("chaos_connection_pool_stop_timeout");
         }
         if (!toStop.isEmpty()) {
             log.warn("chaos_connection_pool_stopped");

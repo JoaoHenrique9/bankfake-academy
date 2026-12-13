@@ -98,6 +98,18 @@ class ChaosDbIT {
     }
 
     @Test
+    void immediateStopReleasesConnectionsEvenWhenCancelRaces() {
+        double baseline = gauge("hikaricp.connections.active");
+        for (int round = 0; round < 5; round++) {
+            poolFault.start(Map.of("holdSeconds", "120", "connections", "10"));
+            poolFault.stop();
+            assertThat(poolFault.active()).isFalse();
+            Awaitility.await().atMost(Duration.ofSeconds(5))
+                    .until(() -> gauge("hikaricp.connections.active") <= baseline);
+        }
+    }
+
+    @Test
     void deadlockProducesSqlState40P01() {
         Logger logger = (Logger) LoggerFactory.getLogger(DeadlockFault.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();

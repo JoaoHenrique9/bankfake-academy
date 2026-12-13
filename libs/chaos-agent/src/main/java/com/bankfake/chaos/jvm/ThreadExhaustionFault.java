@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.util.AntPathMatcher;
@@ -22,10 +23,22 @@ public class ThreadExhaustionFault extends OncePerRequestFilter implements JvmFa
 
     static final String DEFAULT_ROUTE = "/accounts/*";
     static final long DEFAULT_SLEEP_MS = 5000;
+    static final long MAX_SLEEP_MS = 60_000;
+    static final int RESERVED_THREADS = 2;
     private static final long SLICE_MS = 50;
 
     private final AntPathMatcher matcher = new AntPathMatcher();
+    private final Semaphore sleepers;
     private volatile Settings settings;
+
+    /**
+     * @param maxThreads tamanho do pool de threads do servidor ({@code server.tomcat.threads.max}); no máximo
+     *                   {@code maxThreads - 2} requisições dormem ao mesmo tempo, o resto passa direto, para que a
+     *                   correção ({@code DELETE /chaos/...}) e o actuator sempre achem thread.
+     */
+    public ThreadExhaustionFault(int maxThreads) {
+        this.sleepers = new Semaphore(Math.max(1, maxThreads - RESERVED_THREADS));
+    }
 
     private record Settings(String route, long sleepMs) {
     }
@@ -36,13 +49,16 @@ public class ThreadExhaustionFault extends OncePerRequestFilter implements JvmFa
     }
 
     @Override
-    public void start(Map<String, String> params) {
-        settings = new Settings(Params.text(params, "route", DEFAULT_ROUTE),
-                Math.max(0, Params.number(params, "sleepMs", DEFAULT_SLEEP_MS)));
+    public synchronized void start(Map<String, String> params) {
+        if (settings != null) {
+            return; // já ativa: mantém os parâmetros originais
+        }
+        long sleepMs = Math.min(MAX_SLEEP_MS, Math.max(0, Params.number(params, "sleepMs", DEFAULT_SLEEP_MS)));
+        settings = new Settings(Params.text(params, "route", DEFAULT_ROUTE), sleepMs);
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
         settings = null;
     }
 
@@ -62,7 +78,13 @@ public class ThreadExhaustionFault extends OncePerRequestFilter implements JvmFa
             throws ServletException, IOException {
         Settings current = settings;
         if (current != null && matcher.match(current.route(), ChaosPaths.normalized(request))) {
-            sleep(current);
+            if (sleepers.tryAcquire()) {
+                try {
+                    sleep(current);
+                } finally {
+                    sleepers.release();
+                }
+            }
         }
         chain.doFilter(request, response);
     }

@@ -43,4 +43,14 @@ class ConsumerChaosTest {
         lag.start(Map.of());
         assertThat(lag.delayMs()).isEqualTo(2000);
     }
+
+    @Test
+    void startOnActiveLagKeepsOriginalDelay() {
+        lag.start(Map.of("delayMs", "700"));
+        lag.start(Map.of("delayMs", "10"));
+        assertThat(lag.delayMs()).isEqualTo(700);
+        lag.stop();
+        lag.start(Map.of("delayMs", "10"));
+        assertThat(lag.delayMs()).isEqualTo(10);
+    }
 }

@@ -16,12 +16,15 @@ public class ConsumerLagFault implements JvmFault {
     }
 
     @Override
-    public void start(Map<String, String> params) {
+    public synchronized void start(Map<String, String> params) {
+        if (delayMs >= 0) {
+            return; // já ativa: mantém os parâmetros originais
+        }
         delayMs = Math.max(0, Params.number(params, "delayMs", DEFAULT_DELAY_MS));
     }
 
     @Override
-    public void stop() {
+    public synchronized void stop() {
         delayMs = -1;
     }
 

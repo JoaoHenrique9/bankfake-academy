@@ -65,8 +65,8 @@ public class MemoryLeakFault implements JvmFault {
         if (toStop != null) {
             toStop.shutdownNow();
             log.warn("chaos_memory_leak_stopped");
+            System.gc();
         }
-        System.gc();
     }
 
     @Override

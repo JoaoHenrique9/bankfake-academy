@@ -93,8 +93,8 @@ public class ChaosAutoConfiguration {
     }
 
     @Bean
-    ThreadExhaustionFault threadExhaustionFault() {
-        return new ThreadExhaustionFault();
+    ThreadExhaustionFault threadExhaustionFault(Environment environment) {
+        return new ThreadExhaustionFault(environment.getProperty("server.tomcat.threads.max", Integer.class, 200));
     }
 
     @Configuration(proxyBeanMethods = false)
