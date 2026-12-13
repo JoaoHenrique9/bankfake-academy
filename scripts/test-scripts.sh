@@ -122,9 +122,103 @@ else
   t "smoke reporta fraud ausente" 1 "$(grep -c 'FAIL trace completo.*fraud-service' <<<"$out")"
 fi
 
+# --- chaos-e2e contra mocks (ops-control + Prometheus + gateway num so servidor) ---
+CHAOS_PORT=18090
+cat > "$STUB/chaos-mock.py" <<'PY'
+import json, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+CATALOG = [
+    {"id": "http-500", "minProfile": "lite", "available": True, "unavailableReason": None},
+    {"id": "kafka-down", "minProfile": "full", "available": True, "unavailableReason": None},
+    {"id": "packet-loss", "minProfile": "full", "available": False, "unavailableReason": "sem netem"},
+]
+state = {"n": 0, "recovered": [], "seq": 0, "queries": 0}
+lock = threading.Lock()
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def log_message(self, *a): pass
+    def send(self, code, body):
+        data = json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    def do_POST(self):
+        ln = int(self.headers.get("Content-Length", 0)); body = self.rfile.read(ln)
+        if self.path == "/api/faults":
+            fid = json.loads(body)["faultId"]
+            with lock: state["seq"] += 1; i = "act-%s-%d" % (fid, state["seq"])
+            return self.send(201, {"id": i, "faultId": fid, "state": "ACTIVE"})
+        if self.path == "/api/accounts": return self.send(201, {"id": "acc-1"})
+        self.send(200, {})
+    def do_DELETE(self):
+        if self.path.startswith("/api/faults/"):
+            with lock: state["recovered"].append(self.path.rsplit("/", 1)[1])
+        self.send(202, {})
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path == "/api/faults/catalog": return self.send(200, CATALOG)
+        if u.path == "/api/v1/query":
+            with lock: state["queries"] += 1; v = state["queries"]
+            return self.send(200, {"data": {"result": [{"value": [0, str(v)]}]}})
+        if u.path == "/api/events":
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            self.wfile.write(b":conectado\n\n"); self.wfile.flush(); sent = 0
+            while True:
+                with lock: pending = state["recovered"][sent:]
+                for i in pending:
+                    ev = "fault.recovery_timeout" if "-bad" in i else "fault.recovered"
+                    self.wfile.write(("event:%s\ndata:{\"id\":\"%s\",\"state\":\"X\"}\n\n" % (ev, i)).encode()); sent += 1
+                self.wfile.flush(); time.sleep(0.2)
+        self.send(200, {})
+class S(ThreadingHTTPServer): daemon_threads = True
+S(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+cat > "$STUB/signals.json" <<'JS'
+{"http-500":   {"profile":"lite","type":"prom-counter","query":"x","threshold":0},
+ "kafka-down": {"profile":"full","type":"prom-gauge","query":"x","op":">","threshold":0},
+ "packet-loss":{"profile":"full","type":"prom-gauge","query":"x","op":">","threshold":0}}
+JS
+run_chaos() { # modo [env...] -> imprime saida; define CHAOS_RC
+  local mode="$1"; shift
+  python3 "$STUB/chaos-mock.py" "$CHAOS_PORT" & local pid=$!
+  sleep 1
+  out=$(env OPS_URL=http://127.0.0.1:$CHAOS_PORT PROM_URL=http://127.0.0.1:$CHAOS_PORT GATEWAY_URL=http://127.0.0.1:$CHAOS_PORT \
+        LOKI_URL=http://127.0.0.1:$CHAOS_PORT SIGNALS_FILE="$STUB/signals.json" SIGNAL_TIMEOUT=6 SIGNAL_INTERVAL=1 \
+        RECOVERY_TIMEOUT=6 SETTLE=0 TRAFFIC_RPS=5 "$@" "$DIR/chaos-e2e.sh" "$mode" 2>&1)
+  CHAOS_RC=$?
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null
+}
+if ss -ltn 2>/dev/null | grep -qE ":$CHAOS_PORT "; then
+  echo "SKIP chaos-e2e mock (porta $CHAOS_PORT ocupada)"
+else
+  run_chaos full
+  t "chaos full (mock) rc" 0 "$CHAOS_RC"
+  t "chaos full (mock) 2 OK" 2 "$(grep -c '^OK   ' <<<"$out")"
+  t "chaos full (mock) SKIP indisponivel com motivo" 1 "$(grep -c '^SKIP packet-loss: sem netem' <<<"$out")"
+  run_chaos lite
+  t "chaos lite (mock) rc" 0 "$CHAOS_RC"
+  t "chaos lite (mock) 1 OK" 1 "$(grep -c '^OK   ' <<<"$out")"
+  t "chaos lite (mock) SKIP da falha full" 1 "$(grep -c '^SKIP kafka-down: requer perfil completo' <<<"$out")"
+  run_chaos full ONLY=http-500 'SIGNALS_FILE='"$STUB"'/nosignal.json'
+  t "chaos sem arquivo de sinais rc 2" 2 "$CHAOS_RC"
+  sed 's/"threshold":0}/"threshold":999999}/' "$STUB/signals.json" > "$STUB/signals-hard.json"
+  run_chaos full ONLY=http-500,kafka-down SIGNALS_FILE="$STUB/signals-hard.json" SIGNAL_TIMEOUT=2
+  t "chaos sinal que nao aparece -> rc 1" 1 "$CHAOS_RC"
+  t "chaos sinal que nao aparece -> FAIL por falha" 2 "$(grep -c '^FAIL ' <<<"$out")"
+  t "chaos so roda as falhas de ONLY" 0 "$(grep -c 'packet-loss' <<<"$out")"
+fi
+
 # --- dry-run ---
 out=$(DRY_RUN=1 "$DIR/smoke-e2e.sh" full 2>&1); t "dry-run smoke rc 0" 0 $?
 t "dry-run smoke imprime comandos" 1 "$(grep -q 'DRY curl' <<<"$out" && echo 1 || echo 0)"
+out=$(DRY_RUN=1 "$DIR/chaos-e2e.sh" full 2>&1); t "dry-run chaos full rc 0" 0 $?
+t "dry-run chaos imprime comandos" 1 "$(grep -q 'DRY curl.*api/faults' <<<"$out" && echo 1 || echo 0)"
+t "dry-run chaos full: 22 OK" 22 "$(grep -c '^OK   ' <<<"$out")"
+t "dry-run chaos cobre as 22 falhas do catalogo" 22 "$(jq 'keys | length' "$DIR/chaos-signals.json")"
+LITE_FULL_ONLY=$(jq '[.[] | select(.profile == "full")] | length' "$DIR/chaos-signals.json")
+out=$(DRY_RUN=1 "$DIR/chaos-e2e.sh" lite 2>&1); t "dry-run chaos lite rc 0" 0 $?
+t "dry-run chaos lite: SKIP das falhas full" "$LITE_FULL_ONLY" "$(grep -c '^SKIP .*requer perfil completo' <<<"$out")"
+t "dry-run chaos lite: OK das falhas lite" "$((22 - LITE_FULL_ONLY))" "$(grep -c '^OK   ' <<<"$out")"
 out=$(DRY_RUN=1 "$DIR/measure-memory.sh" lite 2>&1); t "dry-run memoria rc 0" 0 $?
 
 echo; [ "$FAILED" -eq 0 ] && echo "Todos os testes passaram" || echo "$FAILED teste(s) falharam"
