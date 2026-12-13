@@ -3,6 +3,7 @@ package com.bankfake.ops.fault.catalog;
 import com.bankfake.ops.adapter.ChaosAgentClient;
 import com.bankfake.ops.fault.FaultDescriptor;
 import com.bankfake.ops.fault.FaultHandler;
+import com.bankfake.ops.fault.FaultInvalidParamException;
 import com.bankfake.ops.fault.FaultParam;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,6 +27,22 @@ public class JvmKindFault implements FaultHandler {
     @Override
     public FaultDescriptor descriptor() {
         return meta.descriptor();
+    }
+
+    /** Parâmetros numéricos viram 400 aqui, em vez de um 500 do agente que o ops-control reportaria como 502. */
+    @Override
+    public void validate(Map<String, String> params) {
+        for (FaultParam p : meta.params()) {
+            String value = params.get(p.name());
+            if (value == null || value.isBlank() || value.trim().equals(p.defaultValue())) {
+                continue;
+            }
+            try {
+                Long.parseLong(value.trim());
+            } catch (NumberFormatException e) {
+                throw new FaultInvalidParamException(p.name() + " deve ser um número inteiro");
+            }
+        }
     }
 
     /** Só repassa ao agente os parâmetros que o catálogo declara. */

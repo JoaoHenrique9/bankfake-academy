@@ -205,13 +205,25 @@ class CatalogTest {
     @Test
     void jvmDefaultsFollowTheTable() {
         assertThat(defaults("memory-leak")).containsEntry("chunkMb", "1").containsEntry("intervalMs", "200");
-        assertThat(defaults("cpu-spike")).containsEntry("threads", "2");
+        assertThat(defaults("cpu-spike")).containsEntry("threads", "auto");
         assertThat(defaults("thread-exhaustion")).containsEntry("sleepMs", "5000");
         assertThat(defaults("consumer-lag")).containsEntry("delayMs", "2000");
         assertThat(defaults("connection-pool")).containsEntry("holdSeconds", "120");
         assertThat(defaults("dlq-growth")).containsEntry("count", "50");
         assertThat(defaults("packet-loss")).containsEntry("percent", "30");
         assertThat(defaults("network-delay")).containsEntry("timeMs", "500").containsEntry("jitterMs", "100");
+    }
+
+    @Test
+    void jvmFaultRejectsNonNumericParamsWith400BeforeAnythingIsRecorded() {
+        org.junit.jupiter.api.Assertions.assertThrows(com.bankfake.ops.fault.FaultInvalidParamException.class,
+                () -> byId.get("memory-leak").validate(Map.of("chunkMb", "abc")));
+        org.junit.jupiter.api.Assertions.assertThrows(com.bankfake.ops.fault.FaultInvalidParamException.class,
+                () -> byId.get("cpu-spike").validate(Map.of("threads", "muitas")));
+        // valores válidos: inteiros, e "auto" onde o padrão não é numérico
+        byId.get("memory-leak").validate(Map.of("chunkMb", "4", "intervalMs", "100"));
+        byId.get("cpu-spike").validate(Map.of("threads", "auto"));
+        byId.get("cpu-spike").validate(Map.of("threads", "3"));
     }
 
     @Test

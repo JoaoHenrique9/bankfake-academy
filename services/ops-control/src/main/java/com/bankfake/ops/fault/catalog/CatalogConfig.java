@@ -158,8 +158,8 @@ public class CatalogConfig {
     @Bean
     JvmKindFault cpuSpikeFault(ChaosAgentClient agent) {
         return new JvmKindFault(meta("cpu-spike", "Pico de CPU",
-                "O transfer-service ocupa núcleos com threads em laço de CPU.",
-                Layer.JVM, Profile.lite, new FaultParam("threads", "Threads", "2")), agent, TRANSFER, "cpu-spike");
+                "O transfer-service ocupa todos os núcleos que enxerga com threads em laço de CPU (auto) ou o número pedido.",
+                Layer.JVM, Profile.lite, new FaultParam("threads", "Threads (auto = um por núcleo)", "auto")), agent, TRANSFER, "cpu-spike");
     }
 
     @Bean
