@@ -13,6 +13,7 @@
 
   <modules>
     <module>libs/bankfake-common</module>
+    <module>libs/chaos-agent</module>
     <module>services/account-service</module>
     <module>services/fraud-service</module>
     <module>services/transfer-service</module>
