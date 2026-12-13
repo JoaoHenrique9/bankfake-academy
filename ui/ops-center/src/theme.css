@@ -1,0 +1,81 @@
+:root {
+  color-scheme: dark;
+  --bg: #0f1419;
+  --surface: #1a2029;
+  --border: #2a3340;
+  --text: #e6edf3;
+  --muted: #8b98a5;
+  --accent: #58a6ff;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --error: #f85149;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.layout {
+  min-height: 100vh;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.nav-link {
+  color: var(--muted);
+  text-decoration: none;
+  margin-right: 1rem;
+}
+
+.nav-link.active,
+.nav-link:hover {
+  color: var(--text);
+}
+
+.nav-link.active {
+  border-bottom: 2px solid var(--accent);
+}
+
+.content {
+  padding: 1.5rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.1rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+
+.pill-active,
+.pill-correcting {
+  color: var(--warn);
+}
+
+.pill-recovered {
+  color: var(--ok);
+}
+
+.pill-recovery_timeout,
+.pill-failed {
+  color: var(--error);
+}

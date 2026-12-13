@@ -426,6 +426,19 @@ services:
       retries: 12
       start_period: 60s
 
+  # UI do plano de controle (React + Vite servido por nginx). Fala so com o ops-control.
+  ops-center:
+    build:
+      context: ./ui/ops-center
+    image: bankfake/ops-center
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 16m
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on:
+      - ops-control
+
   # ---------------------------------------------------------------------------
   # Observabilidade
   # ---------------------------------------------------------------------------
