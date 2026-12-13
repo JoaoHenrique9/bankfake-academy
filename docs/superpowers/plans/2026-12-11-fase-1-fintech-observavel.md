@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-11-bankfake-incident-response-academy-design.md` (seções 4 e 5). As fases 2 a 4 (ops-control, chaos-agent, UI, academia) têm planos próprios, escritos depois desta fase.
 
-**Execução [decidido pelo usuário]:** subagentes **Haiku** por padrão. Tarefas marcadas **Sonnet** têm decisão técnica delicada. O código final é criado em `D:\projetos\bankfake-academy` (Tarefa 18).
+**Execução [decidido pelo usuário]:** subagentes **Haiku** por padrão. Tarefas marcadas **Sonnet** têm decisão técnica delicada. O código final é criado em `D:\projetos\bankfake-academy` (Task 18).
 
 ## Restrições globais
 
@@ -47,19 +47,19 @@
 
 - **Kafka não passa pelo Toxiproxy** (os endereços anunciados do Kafka tornam o proxy frágil). "Kafka Down" usa Docker `stop`; atraso e perda de pacotes no Kafka ficam com o Pumba (fase 2). O design dizia que o Toxiproxy cobria o Kafka; atualizar o design na fase 2.
 - Débito e crédito são chamadas separadas ao account-service (transações separadas). Falha no crédito dispara um crédito compensatório ao débito. Retry só nas chamadas a fraud e ao banco externo, nunca em débito/crédito.
-- O gateway monta o header `baggage: requestId=<id>,userId=<id>` manualmente; os serviços leem via API de baggage do OpenTelemetry. A Tarefa 9 verifica que chega.
+- O gateway monta o header `baggage: requestId=<id>,userId=<id>` manualmente; os serviços leem via API de baggage do OpenTelemetry. A Task 9 verifica que chega.
 
 ## Foco de revisão (entradas que a spec não cobre e que mais provavelmente quebram)
 
-1. Valor ≤ 0, nulo ou com mais de 2 casas decimais → 400 (não 500). Testado nas Tarefas 3 e 6.
-2. Transferência com `fromAccountId == toAccountId` → 422. Tarefa 6.
-3. Conta de origem ou destino inexistente → 404 (não 500, sem evento). Tarefa 6.
-4. Mensagem malformada ("venenosa") no tópico → vai para a DLQ sem travar a partição. Tarefa 8.
-5. Falha no crédito depois do débito → crédito compensatório e `TransferFailed`; saldo final igual ao inicial. Tarefa 6.
+1. Valor ≤ 0, nulo ou com mais de 2 casas decimais → 400 (não 500). Testado nas Tasks 3 e 6.
+2. Transferência com `fromAccountId == toAccountId` → 422. Task 6.
+3. Conta de origem ou destino inexistente → 404 (não 500, sem evento). Task 6.
+4. Mensagem malformada ("venenosa") no tópico → vai para a DLQ sem travar a partição. Task 8.
+5. Falha no crédito depois do débito → crédito compensatório e `TransferFailed`; saldo final igual ao inicial. Task 6.
 
 ---
 
-### Tarefa 1: Esqueleto do repositório  *(Haiku)*
+### Task 1: Esqueleto do repositório  *(Haiku)*
 
 **Arquivos:** Criar `pom.xml` (pai, módulos `libs/bankfake-common`, `services/*`), `.gitignore`, `README.md`, `Makefile` (`up`, `up-lite`, `down`, `test`, `smoke`), `.env`.
 
@@ -69,7 +69,7 @@
 - [ ] **Passo 2:** Rodar `mvn -q -B validate`. Esperado: sucesso sem saída.
 - [ ] **Passo 3:** Commit `chore: esqueleto maven multi-módulo`.
 
-### Tarefa 2: Biblioteca comum `bankfake-common`  *(Sonnet)*
+### Task 2: Biblioteca comum `bankfake-common`  *(Sonnet)*
 
 **Arquivos:** Criar `libs/bankfake-common/src/main/java/com/bankfake/common/` com `BaggageMdcFilter.java`, `CommonMetricsConfig.java`, `ProblemHandler.java`, `logback-spring.xml` (em resources), `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`. Teste: `.../BaggageMdcFilterTest.java`, `JsonLogFormatTest.java`.
 
@@ -85,7 +85,7 @@
 - [ ] **Passo 4:** Implementar os itens de Interfaces. O JSON usa o structured logging do Spring Boot ou o logstash-encoder, à escolha, desde que o teste passe.
 - [ ] **Passo 5:** Rodar de novo. Esperado: PASS. Commit `feat(common): filtro de baggage, log JSON, tratamento de erros`.
 
-### Tarefa 3: account-service  *(Haiku)*
+### Task 3: account-service  *(Haiku)*
 
 **Arquivos:** Criar módulo `services/account-service` (`AccountApplication`, `AccountController`, `AccountService`, `AccountRepository`, migration `V1__accounts.sql`, `application.yml`). Testes: `AccountControllerIT` (Testcontainers Postgres e Redis).
 
@@ -96,7 +96,7 @@
 - [ ] **Passo 3:** Implementar `AccountService.debit(UUID id, BigDecimal amount)`, `credit(...)`, `create(String ownerUserId, BigDecimal initial)`, `find(UUID)`; validação de valor (> 0, escala ≤ 2) via Bean Validation.
 - [ ] **Passo 4:** Rodar de novo. Esperado: PASS. Commit `feat(account): contas, débito com lock, cache redis`.
 
-### Tarefa 4: fraud-service  *(Haiku)*
+### Task 4: fraud-service  *(Haiku)*
 
 **Arquivos:** Criar `services/fraud-service` (`FraudController`, `FraudRules`, migration `V1__fraud.sql` com `fraud_checks`). Teste: `FraudRulesTest`, `FraudControllerIT`.
 
@@ -107,7 +107,7 @@
 - [ ] **Passo 3:** Implementar `FraudRules.evaluate(String accountId, BigDecimal amount) -> FraudResult(int score, Decision decision)`.
 - [ ] **Passo 4:** Rodar de novo. Esperado: PASS. Commit `feat(fraud): regras de risco com contador redis`.
 
-### Tarefa 5: external-bank-mock  *(Haiku)*
+### Task 5: external-bank-mock  *(Haiku)*
 
 **Arquivos:** Criar `infra/external-bank-mock/mappings/payments.json`, `infra/external-bank-mock/Dockerfile` (imagem WireMock standalone, `-Xmx96m`).
 
@@ -116,7 +116,7 @@
 - [ ] **Passo 1:** Escrever o mapeamento e o Dockerfile. Construir: `docker build -t bankfake/bank-mock infra/external-bank-mock`.
 - [ ] **Passo 2:** Rodar o container e `curl -s -X POST localhost:8086/spi/payments`. Esperado: `{"status":"ACCEPTED"}`. Commit `feat(bank-mock): wiremock do banco externo`.
 
-### Tarefa 6: transfer-service  *(Sonnet)*
+### Task 6: transfer-service  *(Sonnet)*
 
 **Arquivos:** Criar `services/transfer-service` (`TransferController`, `TransferOrchestrator`, `AccountClient`, `FraudClient`, `ExternalBankClient`, `TransferEventPublisher`, migration `V1__transfers.sql`, `application.yml`). Testes: `TransferOrchestratorTest` (clientes simulados), `TransferFlowIT` (WireMock para os clientes + Testcontainers Postgres/Kafka).
 
@@ -130,7 +130,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 4:** Implementar o orquestrador e os clientes conforme Interfaces. Retorno HTTP: `201` completa/negada; erros pelo `ProblemHandler`.
 - [ ] **Passo 5:** Rodar de novo. Esperado: PASS. Commit `feat(transfer): orquestração com resilience4j e eventos kafka`.
 
-### Tarefa 7: statement-service  *(Haiku)*
+### Task 7: statement-service  *(Haiku)*
 
 **Arquivos:** Criar `services/statement-service` (`StatementConsumer`, `StatementController`, migration `V1__statement.sql`). Teste: `StatementConsumerIT`.
 
@@ -139,7 +139,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Testes `StatementConsumerIT`: `completedEventCreatesDebitAndCreditEntries`, `failedEventCreatesNothing`, `duplicateEventIdIsIgnored`.
 - [ ] **Passo 2:** Rodar `mvn -pl services/statement-service test`. Esperado: FAIL. Implementar e rodar de novo. Esperado: PASS. Commit `feat(statement): extrato a partir de eventos`.
 
-### Tarefa 8: notification-service com retry e DLQ  *(Sonnet)*
+### Task 8: notification-service com retry e DLQ  *(Sonnet)*
 
 **Arquivos:** Criar `services/notification-service` (`NotificationConsumer`, `KafkaErrorConfig`, `NotificationController`, migration `V1__notifications.sql`). Teste: `NotificationConsumerIT`.
 
@@ -148,7 +148,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Testes `NotificationConsumerIT`: `completedEventPersistsNotification`, `processingFailureRetriesThreeTimesThenGoesToDlq`, `malformedJsonGoesToDlqWithoutBlockingNextMessage` (publica lixo e depois um evento válido; o válido é processado), `dlqMetricIncrements`.
 - [ ] **Passo 2:** Rodar `mvn -pl services/notification-service test`. Esperado: FAIL. Implementar e rodar de novo. Esperado: PASS. Commit `feat(notification): consumidor com retry e dlq`.
 
-### Tarefa 9: api-gateway  *(Sonnet)*
+### Task 9: api-gateway  *(Sonnet)*
 
 **Arquivos:** Criar `services/api-gateway` (Spring Cloud Gateway reativo: `RequestContextFilter`, `application.yml` com rotas). Teste: `RequestContextFilterTest`, `GatewayRoutingIT`.
 
@@ -157,7 +157,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Testes: `generatesRequestIdWhenAbsent`, `keepsIncomingRequestId`, `defaultsUserIdToAnonymous`, `forwardsBaggageHeader`, `routesApiAccountsStrippingPrefix`.
 - [ ] **Passo 2:** Rodar `mvn -pl services/api-gateway test`. Esperado: FAIL. Implementar e rodar de novo. Esperado: PASS. Commit `feat(gateway): rotas e contexto de requisição`.
 
-### Tarefa 10: Imagem Docker dos serviços e JVM enxuta  *(Haiku)*
+### Task 10: Imagem Docker dos serviços e JVM enxuta  *(Haiku)*
 
 **Arquivos:** Criar `docker/service.Dockerfile` (multi-stage: Maven com camadas → runtime `eclipse-temurin:21-jre`, baixa `opentelemetry-javaagent.jar` fixando a versão por `ARG`), `docker/entrypoint.sh`.
 
@@ -166,7 +166,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Construir uma imagem: `docker build -f docker/service.Dockerfile --build-arg MODULE=services/account-service -t bankfake/account-service .`. Esperado: sucesso.
 - [ ] **Passo 2:** Commit `build: dockerfile multi-stage com agente otel`.
 
-### Tarefa 11: Compose — infraestrutura de dados  *(Haiku)*
+### Task 11: Compose — infraestrutura de dados  *(Haiku)*
 
 **Arquivos:** Criar `docker-compose.yml` (parte de dados), `infra/postgres/init.sql` (schemas, `pg_stat_statements`), `infra/toxiproxy/toxiproxy.json`.
 
@@ -175,7 +175,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** `docker compose --profile full up -d postgres redis kafka toxiproxy external-bank-mock`.
 - [ ] **Passo 2:** Verificar: `docker compose ps` com todos `healthy`; `curl localhost:8474/proxies` lista os 3 proxies. Commit `feat(infra): postgres, redis, kafka, toxiproxy`.
 
-### Tarefa 12: Compose — serviços da aplicação  *(Haiku)*
+### Task 12: Compose — serviços da aplicação  *(Haiku)*
 
 **Arquivos:** Modificar `docker-compose.yml`.
 
@@ -184,7 +184,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** `docker compose --profile full up -d --build`.
 - [ ] **Passo 2:** Verificar: os 6 `/actuator/health` retornam `UP` e `curl -X POST localhost:8080/api/accounts -H 'Content-Type: application/json' -d '{"ownerUserId":"u1","initialBalance":100.00}'` retorna 201. Commit `feat(compose): serviços java com limites de memória`.
 
-### Tarefa 13: Backend de observabilidade  *(Haiku)*
+### Task 13: Backend de observabilidade  *(Haiku)*
 
 **Arquivos:** Criar `infra/otel-collector/config.yaml`, `infra/tempo/tempo.yaml`, `infra/loki/loki.yaml`, `infra/prometheus/prometheus.yml`; modificar `docker-compose.yml` (`otel-collector`, `tempo`, `loki`, `prometheus`, `postgres-exporter`, `redis-exporter`, `kafka-exporter`).
 
@@ -193,7 +193,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Subir tudo. Verificar `curl -s localhost:9090/api/v1/targets` com todos os alvos `up`.
 - [ ] **Passo 2:** Gerar uma transferência pelo gateway e confirmar: o trace existe em `curl localhost:3200/api/traces/<traceId>`, e `curl -G localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service_name="transfer-service"}'` retorna logs com o mesmo `traceId`. Commit `feat(obs): collector, tempo, loki, prometheus, exporters`.
 
-### Tarefa 14: Grafana — datasources e dashboards Executivo, Aplicação e JVM  *(Haiku)*
+### Task 14: Grafana — datasources e dashboards Executivo, Aplicação e JVM  *(Haiku)*
 
 **Arquivos:** Criar `infra/grafana/provisioning/datasources/datasources.yaml`, `.../dashboards/dashboards.yaml`, `infra/grafana/dashboards/{executivo,aplicacao,jvm}.json`; Grafana no Compose (acesso anônimo Editor).
 
@@ -205,7 +205,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Escrever o `scripts/verify-dashboards.sh`: para cada dashboard provisionado, chama `GET /api/search`, abre o JSON e executa as consultas dos painéis contra o Prometheus. Esperado: nenhuma consulta com erro e ao menos um resultado por painel (com tráfego ativo).
 - [ ] **Passo 2:** Criar os três dashboards; rodar o script. Esperado: PASS. Commit `feat(grafana): datasources e dashboards executivo, aplicação, jvm`.
 
-### Tarefa 15: Grafana — dashboards Kafka, Banco, Logs e Tracing  *(Haiku)*
+### Task 15: Grafana — dashboards Kafka, Banco, Logs e Tracing  *(Haiku)*
 
 **Arquivos:** Criar `infra/grafana/dashboards/{kafka,banco,logs,tracing}.json`.
 
@@ -217,7 +217,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 
 - [ ] **Passo 1:** Criar os dashboards; rodar `scripts/verify-dashboards.sh`. Esperado: PASS para os 7 dashboards. Commit `feat(grafana): dashboards kafka, banco, logs, tracing`.
 
-### Tarefa 16: Regras de alerta  *(Haiku)*
+### Task 16: Regras de alerta  *(Haiku)*
 
 **Arquivos:** Criar `infra/prometheus/rules/symptom.yml`, `infra/prometheus/rules/cause.yml`; referenciar em `prometheus.yml`. Teste: `scripts/check-rules.sh` (`promtool check rules`).
 
@@ -228,7 +228,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 1:** Escrever as regras; rodar `scripts/check-rules.sh`. Esperado: `SUCCESS` para os dois arquivos.
 - [ ] **Passo 2:** Parar o account-service (`docker compose stop account-service`) e conferir em `localhost:9090/api/v1/alerts` o alerta `up == 0` em `firing`; religar. Commit `feat(alerts): regras de sintoma e de causa`.
 
-### Tarefa 17: Smoke E2E e orçamento de memória  *(Sonnet)*
+### Task 17: Smoke E2E e orçamento de memória  *(Sonnet)*
 
 **Arquivos:** Criar `scripts/smoke-e2e.sh`, `scripts/measure-memory.sh`.
 
@@ -238,7 +238,7 @@ Fluxo de `TransferOrchestrator.execute(TransferRequest) -> TransferResult`: vali
 - [ ] **Passo 2:** `make down && make up-lite && scripts/smoke-e2e.sh lite`. Esperado: `OK` (sem as verificações de fraud/Kafka/Swagger ausentes).
 - [ ] **Passo 3:** Rodar `scripts/measure-memory.sh` nos dois perfis; se estourar, ajustar `-Xmx` e `mem_limit` e registrar os valores medidos no README. Commit `test: smoke e2e e medição de memória`.
 
-### Tarefa 18: Entrega em `D:\projetos`  *(Haiku)*
+### Task 18: Entrega em `D:\projetos`  *(Haiku)*
 
 **Arquivos:** Criar `scripts/package.sh`.
 

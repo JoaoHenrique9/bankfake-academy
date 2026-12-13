@@ -77,7 +77,7 @@ Também considerado e rejeitado: trocar Java por Node/NestJS/Python para economi
         │ statement-svc   │  │ notification-service │──▶ DLQ
         └─────────────────┘  └──────────────────────┘
 
-Postgres · Redis · Kafka (KRaft) — acessados pelos serviços através do Toxiproxy
+Postgres · Redis — acessados pelos serviços através do Toxiproxy · Kafka (KRaft) — acesso direto (ver 6.1)
 OTel Collector → Tempo (traces) · Loki (logs) ; Prometheus (scrape de métricas) ; Grafana
 Exporters: postgres-exporter, redis-exporter, kafka-exporter
 ```
@@ -177,7 +177,8 @@ Serviço Spring Boot que concentra: injeção e correção de falhas, Load Gener
 
 1. **Containers** (Docker Engine API via socket): `stop`, `pause`, `restart`, `kill`.
 2. **Rede:**
-   - Toxiproxy entre os serviços e Postgres, Redis, Kafka e external-bank-mock: `latency`, `timeout`, `reset_peer`, `bandwidth`, `down`.
+   - Toxiproxy entre os serviços e Postgres, Redis e external-bank-mock: `latency`, `timeout`, `reset_peer`, `bandwidth`, `down`.
+   - **[decidido na Fase 1]** O Kafka **não** passa pelo Toxiproxy: os endereços anunciados (`advertised.listeners`) tornam o proxy frágil. "Kafka Down" é `docker stop`; atraso e perda de pacotes no Kafka usam o Pumba (abaixo).
    - Perda de pacotes e atraso no nível da interface: **[proposta]** `tc netem` aplicado por um container Pumba de vida curta lançado pelo ops-control via Docker API no namespace de rede do alvo. Funciona no Docker Desktop (Mac/Windows) porque roda dentro da VM do Docker.
 3. **Dentro da JVM:** módulo `chaos-agent` (biblioteca Spring compartilhada) que expõe `/chaos/*` em cada serviço, protegido por um token compartilhado com o ops-control e acessível só pela rede interna do Compose.
 

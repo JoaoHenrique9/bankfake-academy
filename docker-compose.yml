@@ -1,0 +1,552 @@
+# BankFake: stack do Compose.
+# Perfis: "lite" (dados + gateway/account/transfer + observabilidade) e "full" (tudo).
+# Orçamento de memória (mem_limit): dados = postgres 160m + redis 64m + toxiproxy 48m = 272m.
+# A meta de 250 MB para Postgres+Redis+Toxiproxy foi relaxada para 272 MB por decisão do
+# controlador: o Postgres precisa de folga para shared_buffers, conexões e WAL.
+# Kafka 700m (full), banco externo simulado 150m (full), serviços Java 448m cada.
+# Somas de mem_limit (teto, não uso): full = 4930 MiB (alvo <= 5300); lite = 2704 MiB (alvo <= 3200).
+
+name: bankfake
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Dados
+  # ---------------------------------------------------------------------------
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 160m
+    environment:
+      POSTGRES_DB: bankfake
+      POSTGRES_USER: bankfake
+      POSTGRES_PASSWORD: bankfake
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=64MB
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      # -h 127.0.0.1: durante o init o servidor temporario so escuta no socket Unix; via TCP so responde o servidor final.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U bankfake -d bankfake"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 64m
+    command:
+      - redis-server
+      - --maxmemory
+      - 48mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  kafka:
+    image: apache/kafka:3.8.1
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 700m
+    environment:
+      # KRaft, nó único com papéis broker e controller
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qg"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # Nó único: replicação 1 para offsets e transações
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Tópicos: criados pelos próprios serviços (transfer-events, transfer-events.DLQ) ou por auto-create
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Heap fixo em 384m dentro do limite de 700m: JVMs das ferramentas de console e do
+      # healthcheck dividem o mesmo cgroup, alem de metaspace/page cache do broker.
+      KAFKA_HEAP_OPTS: "-Xmx384m -Xms384m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      # O exec herda KAFKA_HEAP_OPTS do container; o check roda com heap pequeno para nao somar uma JVM de 512 MB a cada 15 s.
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xmx64m -Xms32m' /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  toxiproxy:
+    # Imagem scratch: só /toxiproxy e /toxiproxy-cli (a versão 2.9.0 traz o cliente), então o
+    # healthcheck usa o cliente em vez de shell.
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 48m
+    command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
+    volumes:
+      - ./infra/toxiproxy/toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "127.0.0.1:8474:8474"
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  external-bank-mock:
+    build: ./infra/external-bank-mock
+    image: bankfake/bank-mock
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 150m
+    ports:
+      - "127.0.0.1:8086:8080"
+    # healthcheck: herdado do Dockerfile (endpoint admin do WireMock)
+
+  # ---------------------------------------------------------------------------
+  # Serviços Java (imagem genérica docker/service.Dockerfile)
+  # ---------------------------------------------------------------------------
+  # Healthcheck: a JRE eclipse-temurin:21-jre (Ubuntu) nao garante curl/wget, mas traz bash;
+  # o check usa bash + /dev/tcp (HTTP/1.0 em 127.0.0.1) e procura "status":"UP" na resposta.
+  # Usa /actuator/health/liveness, nao o health agregado: com o Redis ou o Kafka fora, o container
+  # continua "healthy" (nao reinicia nem trava depends_on); a falha aparece nas metricas, logs e traces.
+  # Premissa: o actuator responde em 127.0.0.1:<porta> dentro do container.
+  # depends_on com "required: false" (Compose >= 2.20): dependencias de perfil "full" que nao
+  # existem no perfil "lite" sao ignoradas em vez de causar erro.
+
+  account-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/account-service
+    image: bankfake/account-service
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: account-service
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=account"
+      SPRING_DATASOURCE_USERNAME: bankfake
+      SPRING_DATASOURCE_PASSWORD: bankfake
+      SPRING_DATA_REDIS_HOST: toxiproxy
+      SPRING_DATA_REDIS_PORT: "16379"
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  transfer-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/transfer-service
+    image: bankfake/transfer-service
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: transfer-service
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=transfer"
+      SPRING_DATASOURCE_USERNAME: bankfake
+      SPRING_DATASOURCE_PASSWORD: bankfake
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ACCOUNT_SERVICE_URL: http://account-service:8081
+      FRAUD_SERVICE_URL: http://fraud-service:8083
+      EXTERNAL_BANK_URL: http://toxiproxy:18086
+      BANKFAKE_PROFILE: ${BANKFAKE_PROFILE:-full}
+    ports:
+      - "127.0.0.1:8082:8082"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+        required: false
+      fraud-service:
+        condition: service_healthy
+        required: false
+      external-bank-mock:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/api-gateway
+    image: bankfake/api-gateway
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: api-gateway
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      ACCOUNT_SERVICE_URL: http://account-service:8081
+      TRANSFER_SERVICE_URL: http://transfer-service:8082
+      STATEMENT_SERVICE_URL: http://statement-service:8084
+      NOTIFICATION_SERVICE_URL: http://notification-service:8085
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      account-service:
+        condition: service_healthy
+      transfer-service:
+        condition: service_healthy
+      statement-service:
+        condition: service_healthy
+        required: false
+      notification-service:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  fraud-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/fraud-service
+    image: bankfake/fraud-service
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: fraud-service
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=fraud"
+      SPRING_DATASOURCE_USERNAME: bankfake
+      SPRING_DATASOURCE_PASSWORD: bankfake
+      SPRING_DATA_REDIS_HOST: toxiproxy
+      SPRING_DATA_REDIS_PORT: "16379"
+    ports:
+      - "127.0.0.1:8083:8083"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8083 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  statement-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/statement-service
+    image: bankfake/statement-service
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: statement-service
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=statement"
+      SPRING_DATASOURCE_USERNAME: bankfake
+      SPRING_DATASOURCE_PASSWORD: bankfake
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "127.0.0.1:8084:8084"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8084 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/notification-service
+    image: bankfake/notification-service
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 448m
+    environment:
+      OTEL_SERVICE_NAME: notification-service
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=notification"
+      SPRING_DATASOURCE_USERNAME: bankfake
+      SPRING_DATASOURCE_PASSWORD: bankfake
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "127.0.0.1:8085:8085"
+    depends_on:
+      otel-collector:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8085 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # Observabilidade
+  # ---------------------------------------------------------------------------
+  # Orçamento de memória (mem_limit): collector 96m + tempo 256m + loki 256m + prometheus 256m
+  # + grafana 160m + exporters 32m cada (3 no full = 96m; 2 no lite = 64m)
+  # = 1120m (full) / 1088m (lite).
+
+  otel-collector:
+    # Imagem scratch (sem shell/wget): sem healthcheck. A extensao health_check (13133) esta
+    # habilitada na config, mas nao ha ferramenta no container para consulta-la.
+    image: otel/opentelemetry-collector-contrib:0.116.1
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 96m
+    environment:
+      GOMEMLIMIT: 72MiB
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infra/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    depends_on:
+      - tempo
+      - loki
+
+  tempo:
+    image: grafana/tempo:2.7.1
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 200MiB
+    user: "0"
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./infra/tempo/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    ports:
+      - "127.0.0.1:3200:3200"
+    depends_on:
+      - prometheus
+
+  loki:
+    image: grafana/loki:3.4.2
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 200MiB
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./infra/loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3100:3100"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3100/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      GOMEMLIMIT: 200MiB
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=24h
+      - --web.enable-remote-write-receiver
+      - --web.enable-lifecycle
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:9090/-/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 32m
+    environment:
+      GOMEMLIMIT: 24MiB
+      DATA_SOURCE_NAME: "postgresql://bankfake:bankfake@postgres:5432/bankfake?sslmode=disable"
+    command:
+      - --collector.stat_statements
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 32m
+    environment:
+      GOMEMLIMIT: 24MiB
+    command:
+      - --redis.addr=redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    profiles: ["full"]
+    restart: unless-stopped
+    mem_limit: 32m
+    environment:
+      GOMEMLIMIT: 24MiB
+    command:
+      - --kafka.server=kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  # Grafana: 160m (incluído na soma da observabilidade acima).
+  grafana:
+    image: grafana/grafana:11.5.2
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 160m
+    environment:
+      GOMEMLIMIT: 128MiB
+      # Laboratorio: acesso anonimo como Editor (sem login; datasources/dashboards sao provisionados via arquivo). NUNCA usar fora do lab.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_FEATURE_TOGGLES_ENABLE: traceToMetrics
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+networks:
+  default:
+    name: bankfake
+
+volumes:
+  postgres-data:
+  kafka-data:
+  tempo-data:
+  loki-data:
+  prometheus-data:
+  grafana-data:

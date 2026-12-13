@@ -1,0 +1,110 @@
+# Regras de CAUSA: o que explica o sintoma (servico fora do ar, pool, threads, memoria, DLQ...).
+# Todas levam familia=causa.
+#
+# Ensaio manual (Task 16, passo 2): parar o account-service e conferir o alerta ServicoForaDoAr.
+#   docker compose stop account-service
+#   curl -s localhost:9090/api/v1/alerts   # ServicoForaDoAr deve estar "firing" apos ~30s
+#   docker compose start account-service
+#
+# Nota sobre o perfil lite: fraud-service, statement-service, notification-service e kafka-exporter
+# NAO existem no lite, entao seus targets estao SEMPRE down. A regra ServicoOpcionalForaDoAr
+# (severity info, perfil: full) fica disparada no lite; esse ruido e esperado.
+groups:
+  - name: causa
+    rules:
+      - alert: ServicoForaDoAr
+        expr: up{job=~"api-gateway|account-service|transfer-service"} == 0
+        for: 30s
+        labels:
+          familia: causa
+          severity: critical
+        annotations:
+          summary: "Servico principal fora do ar: {{ $labels.job }}"
+          description: "O target {{ $labels.instance }} (job {{ $labels.job }}) nao responde ao scrape do Prometheus ha mais de 30 segundos."
+
+      - alert: ServicoOpcionalForaDoAr
+        expr: up{job=~"fraud-service|statement-service|notification-service|kafka-exporter"} == 0
+        for: 30s
+        labels:
+          familia: causa
+          severity: info
+          perfil: full
+        annotations:
+          summary: "Servico opcional fora do ar: {{ $labels.job }}"
+          description: "O target {{ $labels.instance }} (job {{ $labels.job }}) esta fora do ar. Esperado no perfil lite, onde estes servicos nao sobem."
+
+      - alert: CircuitBreakerAberto
+        expr: resilience4j_circuitbreaker_state{state="open"} == 1
+        for: 0s
+        labels:
+          familia: causa
+          severity: warning
+        annotations:
+          summary: "Circuit breaker {{ $labels.name }} aberto em {{ $labels.service }}"
+          description: "O circuit breaker {{ $labels.name }} do servico {{ $labels.service }} esta aberto: chamadas a dependencia estao sendo rejeitadas sem tentativa."
+
+      - alert: PoolConexoesSaturado
+        expr: hikaricp_connections_pending > 0
+        for: 1m
+        labels:
+          familia: causa
+          severity: warning
+        annotations:
+          summary: "Requisicoes aguardando conexao do pool em {{ $labels.service }}"
+          description: "O pool HikariCP de {{ $labels.service }} tem {{ $value }} requisicao(oes) esperando conexao ha pelo menos 1 minuto. Pode indicar banco lento ou pool pequeno."
+
+      - alert: LagConsumer
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 100
+        for: 2m
+        labels:
+          familia: causa
+          severity: warning
+          perfil: full
+        annotations:
+          summary: "Lag alto no consumidor {{ $labels.consumergroup }} (topico {{ $labels.topic }})"
+          description: "O grupo {{ $labels.consumergroup }} acumula {{ $value }} mensagens atrasadas no topico {{ $labels.topic }} ha 2 minutos. Esta regra so tem dados no perfil full (Kafka)."
+
+      - alert: DLQCrescendo
+        expr: increase(bankfake_dlq_total[5m]) > 0
+        for: 0s
+        labels:
+          familia: causa
+          severity: warning
+          perfil: full
+        annotations:
+          summary: "Mensagens indo para a DLQ em {{ $labels.service }}"
+          description: "Nos ultimos 5 minutos chegaram mensagens a DLQ de {{ $labels.service }}. Mensagens nao processadas estao sendo desviadas. Esta regra so tem dados no perfil full."
+
+      - alert: HeapAlto
+        expr: |
+          sum by (service) (jvm_memory_used_bytes{area="heap"})
+          /
+          sum by (service) (jvm_memory_max_bytes{area="heap"} > 0)
+          > 0.85
+        for: 2m
+        labels:
+          familia: causa
+          severity: warning
+        annotations:
+          summary: "Heap acima de 85% em {{ $labels.service }}"
+          description: "O heap de {{ $labels.service }} esta em {{ $value | humanizePercentage }} do maximo ha 2 minutos. Risco de pausas de GC ou OutOfMemoryError."
+
+      - alert: CPUAlta
+        expr: process_cpu_usage > 0.85
+        for: 2m
+        labels:
+          familia: causa
+          severity: warning
+        annotations:
+          summary: "CPU acima de 85% em {{ $labels.service }}"
+          description: "O uso de CPU do processo {{ $labels.service }} esta em {{ $value | humanizePercentage }} ha 2 minutos."
+
+      - alert: ThreadsTomcatSaturadas
+        expr: tomcat_threads_busy_threads / tomcat_threads_config_max_threads > 0.9
+        for: 2m
+        labels:
+          familia: causa
+          severity: warning
+        annotations:
+          summary: "Threads do Tomcat acima de 90% em {{ $labels.service }}"
+          description: "{{ $labels.service }} esta com {{ $value | humanizePercentage }} das threads do Tomcat ocupadas ha 2 minutos. Novas requisicoes podem enfileirar ou ser recusadas."

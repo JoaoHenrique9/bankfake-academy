@@ -1,0 +1,51 @@
+server:
+  port: 8084
+  tomcat:
+    threads:
+      max: 40
+    mbeanregistry:
+      enabled: true
+
+spring:
+  application:
+    name: statement-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/bankfake?currentSchema=statement}
+    username: ${SPRING_DATASOURCE_USERNAME:bankfake}
+    password: ${SPRING_DATASOURCE_PASSWORD:bankfake}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: statement
+    default-schema: statement
+    create-schemas: true
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: statement-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.value.default.type: com.bankfake.statement.event.TransferEvent
+        spring.json.trusted.packages: com.bankfake.statement.event
+        spring.json.use.type.headers: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

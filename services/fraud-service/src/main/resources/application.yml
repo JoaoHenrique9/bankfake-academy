@@ -1,0 +1,43 @@
+server:
+  port: 8083
+  tomcat:
+    threads:
+      max: 40
+    mbeanregistry:
+      enabled: true
+
+spring:
+  application:
+    name: fraud-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/bankfake?currentSchema=fraud}
+    username: ${SPRING_DATASOURCE_USERNAME:bankfake}
+    password: ${SPRING_DATASOURCE_PASSWORD:bankfake}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: fraud
+    default-schema: fraud
+    create-schemas: true
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

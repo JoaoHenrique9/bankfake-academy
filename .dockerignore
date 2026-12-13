@@ -1,0 +1,8 @@
+**/target
+.git
+.superpowers
+docs
+*.tar.gz
+.idea
+.env
+.env.*

@@ -1,0 +1,49 @@
+server:
+  port: 8081
+  tomcat:
+    threads:
+      max: 40
+    mbeanregistry:
+      enabled: true
+
+spring:
+  application:
+    name: account-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/bankfake?currentSchema=account}
+    username: ${SPRING_DATASOURCE_USERNAME:bankfake}
+    password: ${SPRING_DATASOURCE_PASSWORD:bankfake}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: account
+    default-schema: account
+    create-schemas: true
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      # sem isso o Lettuce espera 60 s por comando: com o Redis fora, cada requisição prenderia uma thread
+      timeout: ${SPRING_DATA_REDIS_TIMEOUT:1s}
+  cache:
+    type: redis
+    redis:
+      time-to-live: 5m
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

@@ -1,0 +1,92 @@
+server:
+  port: 8082
+  tomcat:
+    threads:
+      max: 40
+    mbeanregistry:
+      enabled: true
+
+spring:
+  application:
+    name: transfer-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/bankfake?currentSchema=transfer}
+    username: ${SPRING_DATASOURCE_USERNAME:bankfake}
+    password: ${SPRING_DATASOURCE_PASSWORD:bankfake}
+    hikari:
+      maximum-pool-size: 10
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    schemas: transfer
+    default-schema: transfer
+    create-schemas: true
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        # Sem spring.json.*: o KafkaConfig configura o JsonSerializer por setters (noTypeInfo) e o Spring Kafka
+        # proíbe misturar setters com propriedades (IllegalStateException ao criar o produtor).
+        # outage do broker não pode segurar threads de request depois que o dinheiro já moveu
+        max.block.ms: 2000
+        delivery.timeout.ms: 5000
+        request.timeout.ms: 3000
+        linger.ms: 0
+
+bankfake:
+  # full | lite: lite pula fraude, banco externo e publicação no Kafka.
+  profile: ${BANKFAKE_PROFILE:full}
+  clients:
+    account:
+      url: ${ACCOUNT_SERVICE_URL:http://localhost:8081}
+    fraud:
+      url: ${FRAUD_SERVICE_URL:http://localhost:8083}
+    external-bank:
+      url: ${EXTERNAL_BANK_URL:http://localhost:8086}
+
+resilience4j:
+  retry:
+    configs:
+      default:
+        max-attempts: 3
+        wait-duration: 100ms
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+    instances:
+      fraud:
+        base-config: default
+      externalBank:
+        base-config: default
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+        register-health-indicator: false
+    instances:
+      fraud:
+        base-config: default
+      externalBank:
+        base-config: default
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

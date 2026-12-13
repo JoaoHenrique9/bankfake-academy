@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <springProperty scope="context" name="SERVICE_NAME" source="spring.application.name" defaultValue="unknown"/>
+
+  <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
+      <providers>
+        <timestamp>
+          <fieldName>timestamp</fieldName>
+        </timestamp>
+        <logLevel>
+          <fieldName>level</fieldName>
+        </logLevel>
+        <pattern>
+          <pattern>
+            {
+              "service": "${SERVICE_NAME}",
+              "traceId": "%mdc{trace_id}",
+              "spanId": "%mdc{span_id}",
+              "requestId": "%mdc{requestId}",
+              "userId": "%mdc{userId}"
+            }
+          </pattern>
+        </pattern>
+        <message>
+          <fieldName>message</fieldName>
+        </message>
+        <stackTrace>
+          <fieldName>exception</fieldName>
+        </stackTrace>
+      </providers>
+    </encoder>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="JSON"/>
+  </root>
+</configuration>

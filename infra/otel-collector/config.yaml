@@ -1,0 +1,64 @@
+# Collector (contrib). Recebe OTLP dos agentes Java; traces -> Tempo, logs -> Loki.
+# Os agentes nao exportam metricas (o Prometheus faz scrape), entao nao ha pipeline de metrics.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 75
+    spike_limit_mib: 20
+  batch: {}
+
+exporters:
+  # timeout/retry/fila explicitos: o padrao (timeout 5s, 10 consumidores em paralelo) descartava
+  # dados quando Tempo/Loki ficavam lentos (DeadlineExceeded no queue_sender). Menos paralelismo
+  # alivia o backend; timeout maior e retry mais longo toleram picos de latencia de disco/CPU.
+  otlp/tempo:
+    endpoint: tempo:4317
+    timeout: 30s
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 200
+  # O Loki recebe OTLP em /otlp; service.name vira o label service_name (indice padrao do Loki).
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    timeout: 30s
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+    sending_queue:
+      enabled: true
+      num_consumers: 2
+      queue_size: 200
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]

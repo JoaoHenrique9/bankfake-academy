@@ -1,0 +1,17 @@
+# Build
+target/
+
+# Ferramentas de trabalho locais
+.superpowers/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.DS_Store
+
+# Configuração local com segredos ou overrides
+.env.local
