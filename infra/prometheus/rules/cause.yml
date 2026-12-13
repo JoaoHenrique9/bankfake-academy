@@ -65,7 +65,7 @@ groups:
           description: "O grupo {{ $labels.consumergroup }} acumula {{ $value }} mensagens atrasadas no topico {{ $labels.topic }} ha 2 minutos. Esta regra so tem dados no perfil full (Kafka)."
 
       - alert: DLQCrescendo
-        expr: increase(bankfake_dlq_total[5m]) > 0
+        expr: increase(bankfake_dlq_total[2m]) > 0
         for: 0s
         labels:
           familia: causa
@@ -73,7 +73,7 @@ groups:
           perfil: full
         annotations:
           summary: "Mensagens indo para a DLQ em {{ $labels.service }}"
-          description: "Nos ultimos 5 minutos chegaram mensagens a DLQ de {{ $labels.service }}. Mensagens nao processadas estao sendo desviadas. Esta regra so tem dados no perfil full."
+          description: "Nos ultimos 2 minutos chegaram mensagens a DLQ de {{ $labels.service }}. Mensagens nao processadas estao sendo desviadas. Esta regra so tem dados no perfil full."
 
       - alert: HeapAlto
         expr: |
