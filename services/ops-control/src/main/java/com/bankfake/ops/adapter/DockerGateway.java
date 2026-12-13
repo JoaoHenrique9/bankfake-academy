@@ -231,6 +231,19 @@ public class DockerGateway {
         });
     }
 
+    /**
+     * Remove todo container Pumba (rótulo {@code bankfake.pumba=true}) cujo comando cita o serviço alvo.
+     * Rede de segurança para quando o id guardado em memória se perdeu (reinício do ops-control).
+     */
+    public void removePumbaTargeting(String service) {
+        List<Container> pumbas = dockerCall("listar containers Pumba", () ->
+                docker.listContainersCmd().withShowAll(true)
+                        .withLabelFilter(List.of(PUMBA_LABEL + "=true")).exec());
+        pumbas.stream()
+                .filter(c -> c.getCommand() != null && c.getCommand().contains(service))
+                .forEach(c -> removePumba(c.getId()));
+    }
+
     /** Disponibilidade do Pumba; se indisponível, pode disparar um novo check em segundo plano (no máx. a cada 5 min). */
     public boolean pumbaAvailable() {
         if (!pumbaAvailable) {

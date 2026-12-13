@@ -48,7 +48,7 @@ public class FaultService {
     }
 
     public List<FaultDescriptor> catalog() {
-        return handlers.values().stream().map(FaultHandler::descriptor).toList();
+        return handlers.values().stream().filter(FaultHandler::listedInCatalog).map(FaultHandler::descriptor).toList();
     }
 
     public List<ActiveFault> active() {

@@ -16,4 +16,9 @@ public interface FaultHandler {
     default Set<String> conflictKeys(Map<String, String> params) {
         return Set.of(descriptor().id());
     }
+
+    /** Falhas auxiliares (ex.: regra de endpoint personalizada) não aparecem no catálogo. */
+    default boolean listedInCatalog() {
+        return true;
+    }
 }
