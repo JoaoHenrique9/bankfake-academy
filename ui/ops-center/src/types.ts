@@ -2,7 +2,13 @@
 
 export type Layer = 'CONTAINER' | 'NETWORK' | 'JVM' | 'ENDPOINT';
 export type Profile = 'lite' | 'full';
-export type FaultState = 'ACTIVE' | 'CORRECTING' | 'RECOVERED' | 'RECOVERY_TIMEOUT' | 'FAILED';
+export type FaultState =
+  | 'INJECTING'
+  | 'ACTIVE'
+  | 'CORRECTING'
+  | 'RECOVERED'
+  | 'RECOVERY_TIMEOUT'
+  | 'FAILED';
 export type Direction = 'INBOUND' | 'OUTBOUND';
 export type RuleType = 'STATUS' | 'LATENCY' | 'TIMEOUT' | 'EXCEPTION' | 'SLOW_BODY';
 

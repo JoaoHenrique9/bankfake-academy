@@ -53,6 +53,15 @@ public class ChaosAgentClient {
         send("DELETE", service, "/chaos/rules/" + ruleId, null, true);
     }
 
+    /** Desfaz uma injeção que falhou: uma tentativa só (não espera o serviço voltar) e 404 é "nada a desfazer". */
+    public void abortRule(String service, String ruleId) {
+        sendWithAttempts("DELETE", service, "/chaos/rules/" + ruleId, null, true, 1);
+    }
+
+    public void abortJvm(String service, String kind) {
+        sendWithAttempts("DELETE", service, "/chaos/jvm/" + kind, null, true, 1);
+    }
+
     public void startJvm(String service, String kind, Map<String, String> params) {
         send("POST", service, "/chaos/jvm/" + kind, params == null ? Map.of() : params, false);
     }
@@ -71,7 +80,11 @@ public class ChaosAgentClient {
      * 401, é definitiva) e só no desfazer: a injeção não é repetida.
      */
     private void send(String method, String service, String path, Object body, boolean missingIsOk) {
-        int attempts = missingIsOk ? REVERT_ATTEMPTS : 1;
+        sendWithAttempts(method, service, path, body, missingIsOk, missingIsOk ? REVERT_ATTEMPTS : 1);
+    }
+
+    private void sendWithAttempts(String method, String service, String path, Object body, boolean missingIsOk,
+                                  int attempts) {
         for (int attempt = 1; ; attempt++) {
             try {
                 sendOnce(method, service, path, body, missingIsOk);

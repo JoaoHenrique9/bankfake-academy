@@ -7,7 +7,7 @@ export function RecoveryProgress({
   state: FaultState;
   checks: RecoveryCheck[];
 }) {
-  if (state === 'ACTIVE') return null;
+  if (state === 'ACTIVE' || state === 'INJECTING') return null;
 
   let message: string;
   let tone = 'muted';
@@ -24,7 +24,10 @@ export function RecoveryProgress({
       tone = 'error';
       break;
     case 'FAILED':
-      message = 'A correção falhou.';
+      // sem a marca "revert" a falha foi na injeção (nada ficou pendente); com ela, a reversão é que falhou
+      message = checks.some((c) => c.name === 'revert')
+        ? 'A correção falhou.'
+        : 'A injeção falhou.';
       tone = 'error';
       break;
   }

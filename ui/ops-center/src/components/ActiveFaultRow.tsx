@@ -32,7 +32,9 @@ export function ActiveFaultRow({
   onCorrect: (activeId: string) => void;
 }) {
   const now = useNow(1000);
+  // chaves com "_" são reservadas ao ops-control (ex.: _durationSeconds)
   const params = Object.entries(fault.params)
+    .filter(([key]) => !key.startsWith('_'))
     .map(([key, value]) => `${key}=${value}`)
     .join(', ');
 
@@ -45,7 +47,7 @@ export function ActiveFaultRow({
         <button
           type="button"
           onClick={() => onCorrect(fault.id)}
-          disabled={fault.state === 'RECOVERED'}
+          disabled={fault.state === 'RECOVERED' || fault.state === 'RECOVERY_TIMEOUT'}
         >
           Desligar
         </button>

@@ -132,4 +132,25 @@ class ChaosAgentClientTest {
                 .isInstanceOf(AdapterException.class).hasMessageContaining("401");
         server.verify(1, deleteRequestedFor(urlEqualTo("/chaos/rules/r1")));
     }
+
+    @Test
+    void abortAfterAFailedInjectionTriesOnceEvenWhenTheConnectionFails() {
+        server.stubFor(delete(urlEqualTo("/chaos/rules/r1"))
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+        server.stubFor(delete(urlEqualTo("/chaos/jvm/memory-leak"))
+                .willReturn(aResponse().withFault(com.github.tomakehurst.wiremock.http.Fault.CONNECTION_RESET_BY_PEER)));
+
+        assertThatThrownBy(() -> client.abortRule("transfer-service", "r1")).isInstanceOf(AdapterException.class);
+        assertThatThrownBy(() -> client.abortJvm("transfer-service", "memory-leak"))
+                .isInstanceOf(AdapterException.class);
+        server.verify(1, deleteRequestedFor(urlEqualTo("/chaos/rules/r1")));
+        server.verify(1, deleteRequestedFor(urlEqualTo("/chaos/jvm/memory-leak")));
+    }
+
+    @Test
+    void abortTreatsMissingAsDone() {
+        server.stubFor(delete(urlEqualTo("/chaos/rules/r1")).willReturn(aResponse().withStatus(404)));
+
+        assertThatCode(() -> client.abortRule("transfer-service", "r1")).doesNotThrowAnyException();
+    }
 }

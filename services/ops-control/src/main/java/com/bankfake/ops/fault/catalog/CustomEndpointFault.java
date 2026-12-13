@@ -80,6 +80,16 @@ public class CustomEndpointFault implements FaultHandler {
     }
 
     @Override
+    public void rollbackInject(Map<String, String> params) {
+        agent.abortRule(params.get("service"), params.get("ruleId"));
+    }
+
+    @Override
+    public Set<String> requiredServices(Map<String, String> params) {
+        return Set.of(params.get("service"));
+    }
+
+    @Override
     public Set<String> conflictKeys(Map<String, String> params) {
         return RuleKeys.of(params.get("service"), ruleFrom(params));
     }

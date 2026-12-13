@@ -44,6 +44,16 @@ public class EndpointRuleFault implements FaultHandler {
     }
 
     @Override
+    public void rollbackInject(Map<String, String> params) {
+        agent.abortRule(service, ruleId(meta.id()));
+    }
+
+    @Override
+    public Set<String> requiredServices(Map<String, String> params) {
+        return Set.of(service);
+    }
+
+    @Override
     public Set<String> conflictKeys(Map<String, String> params) {
         return RuleKeys.of(service, ruleFactory.apply(params));
     }

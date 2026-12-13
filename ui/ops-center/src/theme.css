@@ -66,6 +66,7 @@ body {
   font-size: 0.85rem;
 }
 
+.pill-injecting,
 .pill-active,
 .pill-correcting {
   color: var(--warn);

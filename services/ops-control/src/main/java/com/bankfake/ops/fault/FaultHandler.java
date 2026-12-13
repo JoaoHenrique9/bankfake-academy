@@ -12,6 +12,19 @@ public interface FaultHandler {
 
     void revert(Map<String, String> params);
 
+    /**
+     * Desfaz uma injeção que acabou de falhar (nada garante que algo foi aplicado). Diferente de {@link #revert},
+     * não deve esperar o serviço voltar: roda na thread da requisição HTTP. Por padrão, é o próprio {@code revert}.
+     */
+    default void rollbackInject(Map<String, String> params) {
+        revert(params);
+    }
+
+    /** Serviços do Compose que a falha precisa que estejam rodando; o perfil recusa cedo se algum não roda. */
+    default Set<String> requiredServices(Map<String, String> params) {
+        return Set.of();
+    }
+
     /** Duas falhas ativas com chaves em comum conflitam (mesmo alvo e mesmo mecanismo). */
     default Set<String> conflictKeys(Map<String, String> params) {
         return Set.of(descriptor().id());

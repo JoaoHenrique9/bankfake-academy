@@ -45,14 +45,24 @@ public class RetryStormFault implements FaultHandler {
 
     @Override
     public void revert(Map<String, String> params) {
+        undo(() -> agent.stopJvm(SERVICE, KIND), () -> agent.deleteRule(SERVICE, EndpointRuleFault.ruleId(meta.id())));
+    }
+
+    @Override
+    public void rollbackInject(Map<String, String> params) {
+        undo(() -> agent.abortJvm(SERVICE, KIND), () -> agent.abortRule(SERVICE, EndpointRuleFault.ruleId(meta.id())));
+    }
+
+    /** Tenta os dois desfazeres mesmo que o primeiro falhe, e lança a primeira falha (com a outra suprimida). */
+    private static void undo(Runnable stopJvm, Runnable deleteRule) {
         RuntimeException failure = null;
         try {
-            agent.stopJvm(SERVICE, KIND);
+            stopJvm.run();
         } catch (RuntimeException e) {
             failure = e;
         }
         try {
-            agent.deleteRule(SERVICE, EndpointRuleFault.ruleId(meta.id()));
+            deleteRule.run();
         } catch (RuntimeException e) {
             if (failure == null) {
                 failure = e;

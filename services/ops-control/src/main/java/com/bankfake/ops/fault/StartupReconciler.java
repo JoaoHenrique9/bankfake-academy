@@ -4,8 +4,9 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 
 /**
- * Reverte as falhas deixadas por um reinício. Roda em {@code afterSingletonsInstantiated}, ou seja, antes de o
- * servidor web abrir a porta (o Tomcat só liga o conector no fim do refresh), então a API só atende depois.
+ * Reverte as falhas deixadas por um reinício. Roda em {@code afterSingletonsInstantiated}, antes de o servidor
+ * web abrir a porta: aqui só se marca CORRECTING e se agenda; a reversão em si e a verificação são assíncronas
+ * (o retry do agente pode levar ~60 s) e terminam depois que a API já atende.
  */
 @Component
 public class StartupReconciler implements SmartInitializingSingleton {

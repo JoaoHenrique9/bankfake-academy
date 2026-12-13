@@ -1,6 +1,7 @@
 import type { FaultState } from '../types';
 
 const LABELS: Record<FaultState, string> = {
+  INJECTING: 'Aplicando',
   ACTIVE: 'Ativa',
   CORRECTING: 'Corrigindo',
   RECOVERED: 'Recuperada',

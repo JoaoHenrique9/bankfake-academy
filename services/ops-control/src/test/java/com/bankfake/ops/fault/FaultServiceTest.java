@@ -112,7 +112,7 @@ class FaultServiceTest {
     @Test
     void fullOnlyFaultInLiteIs409WithMessage() {
         FaultService lite = new FaultService(List.of(kafkaDown, redisDown), repository, events,
-                new ProfileGuard("lite"), mapper, verifier, java.time.Clock.systemUTC());
+                ProfileGuardTest.lite(), mapper, verifier, java.time.Clock.systemUTC());
 
         assertThatThrownBy(() -> lite.inject("kafka-down", Map.of(), null))
                 .isInstanceOf(FaultConflictException.class)
@@ -120,6 +120,104 @@ class FaultServiceTest {
         assertThat(kafkaDown.injected).hasValue(0);
         assertThat(lite.inject("redis-down", Map.of(), null).state()).isEqualTo(FaultState.ACTIVE);
         assertThat(profileGuard).isNotNull();
+    }
+
+    @Test
+    void catalogMarksFullOnlyFaultsUnavailableInLite() {
+        FaultService lite = new FaultService(List.of(kafkaDown, redisDown), repository, events,
+                ProfileGuardTest.lite(), mapper, verifier, java.time.Clock.systemUTC());
+
+        assertThat(lite.catalog()).filteredOn(d -> d.id().equals("kafka-down")).singleElement().satisfies(d -> {
+            assertThat(d.available()).isFalse();
+            assertThat(d.unavailableReason()).isEqualTo("requer perfil completo");
+        });
+        assertThat(lite.catalog()).filteredOn(d -> d.id().equals("redis-down")).singleElement()
+                .satisfies(d -> assertThat(d.available()).isTrue());
+        // no perfil completo nada é bloqueado por perfil
+        assertThat(service.catalog()).filteredOn(d -> d.id().equals("kafka-down")).singleElement()
+                .satisfies(d -> assertThat(d.available()).isTrue());
+    }
+
+    @Test
+    void failedInjectionRollsBackWithTheNonRetryingPath() {
+        redisDown.failOnInject = true;
+
+        assertThatThrownBy(() -> service.inject("redis-down", Map.of(), null))
+                .isInstanceOf(FaultInjectionException.class);
+
+        assertThat(redisDown.aborted).hasValue(1);
+    }
+
+    @Test
+    void injectionThatNeverReachedTheTargetIsNotLeftPendingAndSkipsTheRollback() {
+        redisDown.injectError = new com.bankfake.ops.adapter.AdapterException("PUT em x falhou",
+                new org.springframework.web.client.ResourceAccessException("I/O",
+                        new java.net.UnknownHostException("fraud-service")));
+
+        assertThatThrownBy(() -> service.inject("redis-down", Map.of(), null))
+                .isInstanceOfSatisfying(FaultInjectionException.class,
+                        e -> assertThat(e.fault().state()).isEqualTo(FaultState.FAILED));
+
+        assertThat(redisDown.aborted).hasValue(0);
+        assertThat(redisDown.reverted).hasValue(0);
+        assertThat(service.active()).isEmpty();
+    }
+
+    @Test
+    void correctionDuringInjectWaitsForInjectToFinishAndNeverRevertsBefore() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        redisDown.injectEntered = entered;
+        redisDown.injectGate = gate;
+        var injecting = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> service.inject("redis-down", Map.of(), null));
+        assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        // a linha já aparece em /active e aceita correct/correctAll, mas nada reverte enquanto o inject roda
+        List<ActiveFault> live = service.active();
+        assertThat(live).singleElement().satisfies(f -> assertThat(f.state()).isEqualTo(FaultState.INJECTING));
+        service.correct(live.get(0).id());
+        service.correctAll();
+        service.correctExpired();
+        Thread.sleep(300);
+        assertThat(redisDown.reverted).hasValue(0);
+        assertThat(repository.findById(live.get(0).id()).orElseThrow().getState()).isEqualTo(FaultState.INJECTING);
+
+        gate.countDown();
+        ActiveFault created = injecting.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertThat(created.state()).isEqualTo(FaultState.ACTIVE);
+
+        await().untilAsserted(() -> assertThat(repository.findById(created.id()).orElseThrow().getState())
+                .isEqualTo(FaultState.RECOVERED));
+        assertThat(redisDown.calls).containsExactly("inject:start", "inject:end", "revert");
+        assertThat(redisDown.reverted).hasValue(1);
+        assertThat(publishedTypes()).containsExactly("fault.injected", "fault.correcting", "fault.recovered");
+    }
+
+    @Test
+    void correctionRequestedDuringAFailingInjectLeavesNothingPending() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        redisDown.injectEntered = entered;
+        redisDown.injectGate = gate;
+        redisDown.failOnInject = true;
+        var injecting = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> service.inject("redis-down", Map.of(), null));
+        assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        service.correctAll();
+
+        gate.countDown();
+        assertThatThrownBy(() -> injecting.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .hasCauseInstanceOf(FaultInjectionException.class);
+
+        assertThat(service.active()).isEmpty();
+        // um novo ciclo inject/correct funciona: o pedido de correção antigo não vazou
+        redisDown.failOnInject = false;
+        redisDown.injectGate = null;
+        ActiveFault again = service.inject("redis-down", Map.of(), null);
+        assertThat(again.state()).isEqualTo(FaultState.ACTIVE);
+        Thread.sleep(200);
+        assertThat(repository.findById(again.id()).orElseThrow().getState()).isEqualTo(FaultState.ACTIVE);
     }
 
     @Test
@@ -289,7 +387,7 @@ class FaultServiceTest {
             return new com.bankfake.ops.recovery.RecoveryResult(true, List.of());
         }).when(blockingVerifier).await(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
         FaultService svc = new FaultService(new ArrayList<FaultHandler>(fakes), repository, events,
-                new ProfileGuard("lite"), mapper, blockingVerifier, java.time.Clock.systemUTC());
+                ProfileGuardTest.lite(), mapper, blockingVerifier, java.time.Clock.systemUTC());
         try {
             for (int i = 0; i < 10; i++) {
                 svc.inject("f" + i, Map.of(), null);

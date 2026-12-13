@@ -70,6 +70,33 @@ describe('ChaosCenter', () => {
     expect(await within(row).findByText('Sistema recuperado')).toBeTruthy();
   });
 
+  it('mostra "Aplicando" sem mensagem de correção, esconde parâmetros reservados e trata falha de injeção', async () => {
+    vi.mocked(getActive).mockResolvedValue([
+      { ...activeHttp, state: 'INJECTING', params: { percent: '30', _durationSeconds: '60' }, recovery: { checks: [] } },
+    ]);
+    render(<ChaosCenter />);
+    const list = await screen.findByRole('list', { name: 'Falhas ativas' });
+    const row = within(list).getByText('HTTP 500').closest('li') as HTMLElement;
+    expect(within(row).getByText('Aplicando')).toBeTruthy();
+    expect(within(row).queryByText('Aplicando correção…')).toBeNull();
+    expect(row.textContent).toContain('percent=30');
+    expect(row.textContent).not.toContain('_durationSeconds');
+
+    act(() => {
+      onEvent('fault.failed', { ...activeHttp, state: 'FAILED', recovery: { checks: [] } });
+    });
+    expect(await within(row).findByText('A injeção falhou.')).toBeTruthy();
+
+    act(() => {
+      onEvent('fault.failed', {
+        ...activeHttp,
+        state: 'FAILED',
+        recovery: { checks: [{ name: 'revert', ok: false, value: 'docker indisponível' }] },
+      });
+    });
+    expect(await within(row).findByText('A correção falhou.')).toBeTruthy();
+  });
+
   it('"Desligar todas" chama correctAll', async () => {
     const user = userEvent.setup();
     render(<ChaosCenter />);

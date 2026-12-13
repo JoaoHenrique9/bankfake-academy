@@ -49,6 +49,12 @@ public class FaultService {
     private final ExecutorService verificationExecutor = Executors.newFixedThreadPool(8, daemon("fault-verification"));
     /** Serializa as transições de estado (checagem de conflito + gravação, e mudanças de estado). */
     private final Object lock = new Object();
+    /**
+     * Ids de falhas que receberam um pedido de correção enquanto o {@code inject} ainda rodava (estado INJECTING).
+     * A correção só começa depois que o {@code inject} termina, para o {@code revert} nunca passar na frente dele.
+     * Protegido por {@link #lock}.
+     */
+    private final Set<String> correctionRequested = new java.util.HashSet<>();
 
     private static java.util.concurrent.ThreadFactory daemon(String name) {
         return r -> {
@@ -70,11 +76,13 @@ public class FaultService {
     }
 
     public List<FaultDescriptor> catalog() {
-        return handlers.values().stream().filter(FaultHandler::listedInCatalog).map(FaultHandler::descriptor).toList();
+        return handlers.values().stream().filter(FaultHandler::listedInCatalog).map(FaultHandler::descriptor)
+                .map(d -> profileGuard.blockedReason(d).map(reason -> d.withAvailability(false, reason)).orElse(d))
+                .toList();
     }
 
     /**
-     * Falhas vivas: ACTIVE, CORRECTING e FAILED cuja reversão não completou (marca {@code revert} em
+     * Falhas vivas: INJECTING, ACTIVE, CORRECTING e FAILED cuja reversão não completou (marca {@code revert} em
      * {@code recovery}). Uma falha FAILED só porque a injeção falhou, mas cuja reversão deu certo, não é listada.
      */
     public List<ActiveFault> active() {
@@ -102,6 +110,7 @@ public class FaultService {
         if (durationSeconds != null && durationSeconds > 0) {
             effective.put(DURATION_PARAM, String.valueOf(durationSeconds));
         }
+        profileGuard.checkServices(handler.requiredServices(effective));
         handler.validate(effective);
 
         ActiveFault created;
@@ -117,7 +126,7 @@ public class FaultService {
             Instant expiresAt = durationSeconds != null && durationSeconds > 0 ? now.plusSeconds(durationSeconds) : null;
             ActiveFaultEntity entity = new ActiveFaultEntity(UUID.randomUUID().toString(), faultId,
                     write(effective), now.toEpochMilli(), expiresAt == null ? null : expiresAt.toEpochMilli(),
-                    FaultState.ACTIVE, write(ActiveFault.Recovery.empty()));
+                    FaultState.INJECTING, write(ActiveFault.Recovery.empty()));
             repository.save(entity);
             created = toDto(entity);
         }
@@ -126,20 +135,56 @@ public class FaultService {
             handler.inject(effective);
         } catch (RuntimeException e) {
             log.error("Falha ao injetar {}", faultId, e);
-            ActiveFault failed;
-            try {
-                handler.revert(effective);
-                failed = transition(created.id(), FaultState.FAILED);
-            } catch (RuntimeException revertError) {
-                log.error("Reversão após falha de injeção de {} ({}) também falhou; a falha segue visível: {}",
-                        faultId, created.id(), revertError.getMessage(), revertError);
-                failed = markRevertFailed(created.id(), revertError);
-            }
+            ActiveFault failed = abortInjection(handler, created.id(), effective, e);
             events.publish("fault.failed", failed);
             throw new FaultInjectionException("falha ao injetar " + faultId + ": " + e.getMessage(), failed, e);
         }
-        events.publish("fault.injected", created);
-        return created;
+        ActiveFault active;
+        boolean correctNow;
+        synchronized (lock) {
+            ActiveFaultEntity entity = repository.findById(created.id()).orElseThrow();
+            entity.setState(FaultState.ACTIVE);
+            active = toDto(repository.save(entity));
+            correctNow = correctionRequested.remove(created.id());
+        }
+        events.publish("fault.injected", active);
+        if (correctNow) {
+            // um correct/correctAll/expiração chegou durante o inject: agora o revert pode rodar, depois dele
+            startCorrection(active.id());
+        }
+        return active;
+    }
+
+    /**
+     * A injeção falhou. Se nada chegou ao alvo (conexão recusada, host desconhecido) não há o que desfazer; senão
+     * tenta uma reversão rápida ({@link FaultHandler#rollbackInject}, sem esperar o serviço voltar: roda na thread
+     * HTTP). Se ela também falhar, a falha segue visível como FAILED com reversão pendente.
+     */
+    private ActiveFault abortInjection(FaultHandler handler, String id, Map<String, String> effective,
+                                       RuntimeException cause) {
+        synchronized (lock) {
+            correctionRequested.remove(id);
+        }
+        if (neverReachedTarget(cause)) {
+            return transition(id, FaultState.FAILED);
+        }
+        try {
+            handler.rollbackInject(effective);
+            return transition(id, FaultState.FAILED);
+        } catch (RuntimeException revertError) {
+            log.error("Reversão após falha de injeção de {} ({}) também falhou; a falha segue visível: {}",
+                    handler.descriptor().id(), id, revertError.getMessage(), revertError);
+            return markRevertFailed(id, revertError);
+        }
+    }
+
+    private static boolean neverReachedTarget(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof java.net.ConnectException || t instanceof java.net.UnknownHostException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -205,15 +250,20 @@ public class FaultService {
         revertExecutor.submit(() -> guarded(correcting, () -> runCorrection(correcting)));
     }
 
-    /** ACTIVE (e, na reconciliação, CORRECTING) ou FAILED pendente de reversão viram CORRECTING; outros: null. */
+    /** ACTIVE (e, na reconciliação, INJECTING/CORRECTING) ou FAILED pendente de reversão viram CORRECTING; outros: null. */
     private ActiveFault beginCorrection(String id, boolean includeCorrecting) {
         synchronized (lock) {
             ActiveFaultEntity current = repository.findById(id).orElse(null);
             if (current == null) {
                 return null;
             }
+            if (current.getState() == FaultState.INJECTING && !includeCorrecting) {
+                correctionRequested.add(id); // o inject ainda roda: a correção começa quando ele terminar
+                return null;
+            }
             boolean accepted = current.getState() == FaultState.ACTIVE
-                    || (includeCorrecting && current.getState() == FaultState.CORRECTING)
+                    || (includeCorrecting && (current.getState() == FaultState.CORRECTING
+                            || current.getState() == FaultState.INJECTING))
                     || needsRevert(current);
             if (!accepted) {
                 return null;
@@ -316,7 +366,7 @@ public class FaultService {
 
     private List<ActiveFaultEntity> liveEntities() {
         return repository.findByStateInOrderByStartedAt(
-                Set.of(FaultState.ACTIVE, FaultState.CORRECTING, FaultState.FAILED)).stream()
+                Set.of(FaultState.INJECTING, FaultState.ACTIVE, FaultState.CORRECTING, FaultState.FAILED)).stream()
                 .filter(e -> e.getState() != FaultState.FAILED || needsRevert(e)).toList();
     }
 

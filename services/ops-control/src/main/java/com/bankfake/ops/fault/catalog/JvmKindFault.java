@@ -47,6 +47,16 @@ public class JvmKindFault implements FaultHandler {
     }
 
     @Override
+    public void rollbackInject(Map<String, String> params) {
+        agent.abortJvm(service, kind);
+    }
+
+    @Override
+    public Set<String> requiredServices(Map<String, String> params) {
+        return Set.of(service);
+    }
+
+    @Override
     public Set<String> conflictKeys(Map<String, String> params) {
         return Set.of("jvm:" + service + ":" + kind);
     }
