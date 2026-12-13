@@ -16,7 +16,7 @@ public class ExternalBankClient {
 
     public ExternalBankClient(RestClient.Builder builder,
             @Value("${bankfake.clients.external-bank.url}") String baseUrl) {
-        this.client = HttpClients.build(builder, baseUrl);
+        this.client = HttpClients.build(builder, baseUrl, "externalBank");
     }
 
     @Retry(name = "externalBank")

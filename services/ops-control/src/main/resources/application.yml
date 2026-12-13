@@ -1,0 +1,81 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: ops-control
+  datasource:
+    url: jdbc:sqlite:${ops.db-path}
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      # SQLite admite um escritor por vez: uma conexão evita "database is locked"
+      maximum-pool-size: 1
+  jpa:
+    open-in-view: false
+    database-platform: org.hibernate.community.dialect.SQLiteDialect
+    hibernate:
+      ddl-auto: none  # o esquema é do Flyway; o SQLite tem afinidade de tipos e não passa na validação do Hibernate
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    admin:
+      auto-create: false
+      fail-fast: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        max.block.ms: 10000
+        delivery.timeout.ms: 20000
+        request.timeout.ms: 10000
+
+ops:
+  db-path: ${OPS_DB_PATH:/data/ops.db}
+  chaos-token: ${CHAOS_TOKEN:}
+  compose-project: ${COMPOSE_PROJECT_NAME:bankfake}
+  docker:
+    host: unix:///var/run/docker.sock
+  toxiproxy:
+    url: http://toxiproxy:8474
+  pumba:
+    image: gaiaadm/pumba:1.6.0
+    tc-image: nicolaka/netshoot:v0.13
+  prometheus:
+    url: ${PROMETHEUS_URL:http://prometheus:9090}
+  recovery:
+    timeout-seconds: 180
+    interval-seconds: 5
+    consecutive: 3
+  expiry:
+    check-interval-ms: 5000
+  profile-services:
+    lite: postgres,redis,toxiproxy,account-service,transfer-service,api-gateway
+    full: postgres,redis,toxiproxy,account-service,transfer-service,api-gateway,kafka,fraud-service,statement-service,notification-service,external-bank-mock
+  services:
+    account-service:
+      url: http://account-service:8081
+    transfer-service:
+      url: http://transfer-service:8082
+    fraud-service:
+      url: http://fraud-service:8083
+    statement-service:
+      url: http://statement-service:8084
+    notification-service:
+      url: http://notification-service:8085
+
+bankfake:
+  profile: ${BANKFAKE_PROFILE:full}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: ops-control

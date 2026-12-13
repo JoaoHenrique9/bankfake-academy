@@ -215,7 +215,7 @@ Cada botão do Sandbox gera um incidente que aparece em métricas, logs, traces 
 | Connection Pool Exhausted | `chaos-agent` abre transações que seguram conexões (`pg_sleep`) até o Hikari esgotar |
 | Circuit Breaker Open | Falha de saída transfer → fraud acima do limiar até o circuito abrir |
 | Deadlock | `chaos-agent` dispara transferências concorrentes A→B e B→A; Postgres detecta deadlock real (SQLSTATE 40P01) |
-| Slow Query | Toxiproxy `latency` no Postgres ou remoção temporária de um índice usado pelo extrato **[construtor escolhe]** |
+| Slow Query | Toxiproxy `latency` no Postgres (decidido na Fase 2, ver 10.1) |
 | Redis Timeout | Toxiproxy `latency`/`timeout` no Redis |
 
 ### 6.4 Chaos Center
@@ -333,9 +333,29 @@ Cada tentativa guarda: cenário, sintoma sorteado, seed/parâmetros, início e f
 Cada fase termina com algo que funciona sozinho.
 
 1. **Fintech observável:** seis serviços, infraestrutura, Compose com perfis e limites de memória, métricas/logs/traces, dashboards, alertas, Swagger. Pronto quando uma transferência aparece com trace completo no Tempo, logs correlacionados no Loki e métricas nos dashboards, dentro do orçamento de memória medido.
-2. **Plano de controle:** ops-control, `chaos-agent`, Toxiproxy, Pumba, falhas por endpoint, todo o catálogo, correção com recuperação verificada, Sandbox e Chaos Center na UI.
+2. **Plano de controle:** ops-control, `chaos-agent`, Toxiproxy, Pumba, falhas por endpoint, todo o catálogo, correção com recuperação verificada, Sandbox e Chaos Center na UI. **[entregue]** (status e decisões na seção 10.1)
 3. **Operação:** Mission Control, Load Generator, Developer Portal, Trace Explorer.
 4. **Academia:** cenários YAML, missões, validação de evidências, proxy do Grafana com rastreamento, pontuação, histórico, replay e pós-mortem, 12 cenários com solução comentada.
+
+### 10.1 Status da Fase 2 (plano de controle)
+
+**Entregue nesta fase:**
+- [x] 6.1 Camadas de injeção: containers (Docker), rede (Toxiproxy em Postgres, Redis e external-bank; Pumba com `tc netem`) e JVM (`chaos-agent` nos serviços servlet).
+- [x] 6.2 Falhas por endpoint (entrada e saída, com Resilience4j real).
+- [x] 6.3 Catálogo de 22 falhas, cada uma com teste "injeta → sinal aparece → corrige → recupera".
+- [x] 6.4 Chaos Center (ativar várias, listar, desligar uma a uma ou todas).
+- [x] 6.5 Correção automática com recuperação verificada (3 leituras seguidas a cada 5 s, até 180 s).
+- [x] 9 Sandbox e Chaos Center na UI (ops-center, `localhost:8000`).
+
+Fica para as fases seguintes: Mission Control, Load Generator (6.6) e Trace Explorer (Fase 3).
+
+**Decisões novas da Fase 2:**
+- **Gateway sem chaos-agent.** O api-gateway não expõe `/chaos` e não o roteia (`/api/chaos/...` responde 404). As falhas de entrada miram o serviço de trás diretamente. A seção 6.1 previa o `chaos-agent` em cada serviço.
+- **Slow query por toxic.** A falha `slow-query` adiciona `latency` de 800 ms no proxy do Postgres, sem remover índice. É reversível e não exige DDL. Resolve a escolha "construtor escolhe" da seção 6.3.
+- **faultIds são os ids do catálogo** (`database-down`, `circuit-breaker-open` etc.). A regra de endpoint personalizada usa `custom-endpoint` e fica fora das 22 falhas.
+- **Janela de 90 s no alerta `DLQCrescendo`** (`increase(bankfake_dlq_total[90s]) > 0`). O alerta zera a tempo de a verificação de recuperação de 180 s passar. Com janela de 5 min, a recuperação seria impossível enquanto a DLQ tivesse mensagens recentes.
+- **Reconciliação no boot é assíncrona.** Falhas órfãs (`ACTIVE` ou `CORRECTING` no SQLite) são revertidas em segundo plano depois do boot, porque a reversão pode esperar o agente voltar (até ~60 s). Por isso a API pode mostrar uma falha ainda `CORRECTING` logo após o restart.
+- **Imagens do Pumba** `gaiaadm/pumba:1.6.0` e `nicolaka/netshoot:v0.13`, ambas no Docker Hub (multi-arch), configuráveis. O plano previa `ghcr.io/alexei-led/*`, que não pôde ser verificado (blobs do ghcr bloqueados no ambiente de nuvem).
 
 ## 11. Deixado para o construtor
 - Portas, nomes de tópicos (além de `transfer-events` e sua DLQ), estrutura de pacotes, versões exatas de bibliotecas e imagens.

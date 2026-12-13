@@ -3,8 +3,11 @@ package com.bankfake.gateway;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
@@ -64,5 +67,18 @@ class GatewayRoutingIT {
         downstream.verify(getRequestedFor(urlEqualTo("/accounts/42"))
                 .withHeader("X-Request-Id", equalTo("it-req-1"))
                 .withHeader("baggage", equalTo("requestId=it-req-1,userId=maria")));
+    }
+
+    @Test
+    void chaosIsNotRouted() {
+        downstream.stubFor(post(urlMatching(".*chaos.*"))
+                .willReturn(aResponse().withStatus(204)));
+
+        client.post().uri("/api/chaos/rules/x")
+                .header("X-Chaos-Token", "qualquer")
+                .exchange()
+                .expectStatus().isNotFound();
+
+        downstream.verify(0, postRequestedFor(urlMatching(".*chaos.*")));
     }
 }

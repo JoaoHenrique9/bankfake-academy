@@ -94,6 +94,29 @@ if errors:
 print(f"OK estrutura: {total} regras validas em {len(glob.glob(os.path.join(rules_dir, '*.yml')))} arquivos")
 PY
 
+# --- 1b) o job ops-control deve prefixar suas series com ops_ (fora dos paineis e regras da fintech) ---------
+python3 -I - "$ROOT/infra/prometheus/prometheus.yml" <<'PY'
+import sys
+
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    cfg = yaml.safe_load(f)
+jobs = {j.get("job_name"): j for j in cfg.get("scrape_configs", [])}
+job = jobs.get("ops-control")
+if job is None:
+    print("FALHA: job ops-control ausente em prometheus.yml", file=sys.stderr)
+    sys.exit(1)
+ok = any(
+    r.get("target_label") == "__name__" and str(r.get("replacement", "")).startswith("ops_")
+    for r in job.get("metric_relabel_configs", [])
+)
+if not ok:
+    print("FALHA: o job ops-control precisa de metric_relabel_configs que prefixe __name__ com ops_", file=sys.stderr)
+    sys.exit(1)
+print("OK prometheus.yml: series do ops-control com prefixo ops_")
+PY
+
 # --- 2) promtool (local ou via docker) -------------------------------------------------------
 if command -v promtool >/dev/null 2>&1; then
   echo "Rodando promtool local"

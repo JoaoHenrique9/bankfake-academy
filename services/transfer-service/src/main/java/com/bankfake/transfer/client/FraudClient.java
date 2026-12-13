@@ -16,7 +16,7 @@ public class FraudClient {
     private final RestClient client;
 
     public FraudClient(RestClient.Builder builder, @Value("${bankfake.clients.fraud.url}") String baseUrl) {
-        this.client = HttpClients.build(builder, baseUrl);
+        this.client = HttpClients.build(builder, baseUrl, "fraud");
     }
 
     @Retry(name = "fraud")

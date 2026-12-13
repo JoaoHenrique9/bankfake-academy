@@ -15,3 +15,5 @@ target/
 
 # Configuração local com segredos ou overrides
 .env.local
+ui/ops-center/node_modules/
+ui/ops-center/dist/

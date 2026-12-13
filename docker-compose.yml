@@ -4,7 +4,9 @@
 # A meta de 250 MB para Postgres+Redis+Toxiproxy foi relaxada para 272 MB por decisão do
 # controlador: o Postgres precisa de folga para shared_buffers, conexões e WAL.
 # Kafka 700m (full), banco externo simulado 150m (full), serviços Java 448m cada.
-# Somas de mem_limit (teto, não uso): full = 4930 MiB (alvo <= 5300); lite = 2704 MiB (alvo <= 3200).
+# ops-control 320m (lite e full).
+# Somas de mem_limit (teto, não uso): full = 5266 MiB (alvo <= 5300); lite = 3040 MiB (alvo <= 3200).
+# (4930 + 320 + 16 e 2704 + 320 + 16, com o ops-center de 16m.)
 
 name: bankfake
 
@@ -159,6 +161,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: account-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=account"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -195,6 +198,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: transfer-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=transfer"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -282,6 +286,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: fraud-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=fraud"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -318,6 +323,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: statement-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=statement"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -353,6 +359,7 @@ services:
     environment:
       OTEL_SERVICE_NAME: notification-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
       SPRING_DATASOURCE_URL: "jdbc:postgresql://toxiproxy:15432/bankfake?currentSchema=notification"
       SPRING_DATASOURCE_USERNAME: bankfake
       SPRING_DATASOURCE_PASSWORD: bankfake
@@ -374,6 +381,63 @@ services:
       timeout: 5s
       retries: 12
       start_period: 60s
+
+  # ---------------------------------------------------------------------------
+  # Plano de controle (Fase 2)
+  # ---------------------------------------------------------------------------
+  # ATENCAO (laboratorio): o ops-control monta o socket do Docker e roda como root (user 0:0)
+  # para poder usa-lo (o socket e root:docker no host); controla os containers da sua maquina.
+  # Use so em laboratorio local. Mesma imagem generica dos servicos Java, mas SEM agente OTel
+  # (OTEL_JAVAAGENT_ENABLED=false deixa o agente inerte); metricas proprias em /actuator/prometheus.
+
+  ops-control:
+    build:
+      context: .
+      dockerfile: docker/service.Dockerfile
+      args:
+        MODULE: services/ops-control
+    image: bankfake/ops-control
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 320m
+    user: "0:0"
+    environment:
+      OTEL_JAVAAGENT_ENABLED: "false"
+      BANKFAKE_PROFILE: ${BANKFAKE_PROFILE:-full}
+      CHAOS_TOKEN: ${CHAOS_TOKEN}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      OPS_DB_PATH: /data/ops.db
+      PROMETHEUS_URL: http://prometheus:9090
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:-bankfake}
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ops-data:/data
+    depends_on:
+      toxiproxy:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8090 && printf 'GET /actuator/health/liveness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  # UI do plano de controle (React + Vite servido por nginx). Fala so com o ops-control.
+  ops-center:
+    build:
+      context: ./ui/ops-center
+    image: bankfake/ops-center
+    profiles: ["lite", "full"]
+    restart: unless-stopped
+    mem_limit: 16m
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on:
+      - ops-control
 
   # ---------------------------------------------------------------------------
   # Observabilidade
@@ -550,3 +614,4 @@ volumes:
   loki-data:
   prometheus-data:
   grafana-data:
+  ops-data:

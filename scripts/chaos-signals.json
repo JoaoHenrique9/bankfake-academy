@@ -1,0 +1,167 @@
+{
+  "success": {
+    "profile": "lite",
+    "type": "none"
+  },
+  "http-500": {
+    "profile": "lite",
+    "type": "prom-counter",
+    "query": "sum(http_server_requests_seconds_count{job=\"transfer-service\",uri=\"/transfers\",status=\"500\"}) or vector(0)",
+    "threshold": 0
+  },
+  "database-down": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "min(pg_up)",
+    "op": "<",
+    "threshold": 1
+  },
+  "redis-down": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "min(redis_up)",
+    "op": "<",
+    "threshold": 1
+  },
+  "kafka-down": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "min(up{job=\"kafka-exporter\"})",
+    "op": "<",
+    "threshold": 1
+  },
+  "high-latency": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "sum(rate(http_server_requests_seconds_sum{job=\"account-service\",uri=\"/accounts/{id}\"}[1m])) / sum(rate(http_server_requests_seconds_count{job=\"account-service\",uri=\"/accounts/{id}\"}[1m]))",
+    "op": ">",
+    "threshold": 1
+  },
+  "external-bank-timeout": {
+    "profile": "full",
+    "type": "prom-counter",
+    "query": "sum(resilience4j_retry_calls_total{name=\"externalBank\",kind=~\"failed.*\"}) or vector(0)",
+    "threshold": 0
+  },
+  "fraud-service-down": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "min(up{job=\"fraud-service\"})",
+    "op": "<",
+    "threshold": 1
+  },
+  "notification-failure": {
+    "profile": "full",
+    "type": "prom-counter",
+    "query": "sum(bankfake_kafka_retries_total) + sum(bankfake_dlq_total)",
+    "threshold": 0
+  },
+  "memory-leak": {
+    "profile": "lite",
+    "type": "any",
+    "of": [
+      {
+        "type": "prom-gauge",
+        "query": "sum(jvm_memory_used_bytes{job=\"account-service\",area=\"heap\"}) / sum(jvm_memory_max_bytes{job=\"account-service\",area=\"heap\"})",
+        "op": ">",
+        "threshold": 0.85
+      },
+      {
+        "type": "prom-counter",
+        "query": "max(process_start_time_seconds{job=\"account-service\"})",
+        "threshold": 0
+      }
+    ]
+  },
+  "cpu-spike": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "max(process_cpu_usage{job=\"transfer-service\"})",
+    "op": ">",
+    "threshold": 0.3
+  },
+  "thread-exhaustion": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "max(tomcat_threads_busy_threads{job=\"account-service\"})",
+    "op": ">",
+    "threshold": 8
+  },
+  "retry-storm": {
+    "profile": "full",
+    "type": "prom-counter",
+    "query": "sum(resilience4j_retry_calls_total{name=\"fraud\",kind=\"failed_with_retry\"}) or vector(0)",
+    "threshold": 0
+  },
+  "dlq-growth": {
+    "profile": "full",
+    "type": "prom-counter",
+    "query": "sum(bankfake_dlq_total)",
+    "threshold": 0
+  },
+  "consumer-lag": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "max(kafka_consumergroup_lag_sum{consumergroup=\"statement-service\"})",
+    "op": ">",
+    "threshold": 5
+  },
+  "packet-loss": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "sum(rate(http_server_requests_seconds_sum{job=\"transfer-service\",uri=\"/transfers\"}[1m])) / sum(rate(http_server_requests_seconds_count{job=\"transfer-service\",uri=\"/transfers\"}[1m]))",
+    "op": ">",
+    "threshold": 0.3
+  },
+  "network-delay": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "sum(rate(http_server_requests_seconds_sum{job=\"transfer-service\",uri=\"/transfers\"}[1m])) / sum(rate(http_server_requests_seconds_count{job=\"transfer-service\",uri=\"/transfers\"}[1m]))",
+    "op": ">",
+    "threshold": 0.4
+  },
+  "connection-pool": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "max(hikaricp_connections_active{job=\"account-service\"})",
+    "op": ">=",
+    "threshold": 9
+  },
+  "circuit-breaker-open": {
+    "profile": "full",
+    "type": "prom-gauge",
+    "query": "max(resilience4j_circuitbreaker_state{name=\"fraud\",state=\"open\"})",
+    "op": ">=",
+    "threshold": 1
+  },
+  "deadlock": {
+    "profile": "lite",
+    "type": "loki-count",
+    "query": "{service_name=\"account-service\"} |= \"40P01\"",
+    "threshold": 0
+  },
+  "slow-query": {
+    "profile": "lite",
+    "type": "prom-gauge",
+    "query": "sum(rate(http_server_requests_seconds_sum{job=\"account-service\",uri=\"/accounts/{id}/debit\"}[1m])) / sum(rate(http_server_requests_seconds_count{job=\"account-service\",uri=\"/accounts/{id}/debit\"}[1m]))",
+    "op": ">",
+    "threshold": 0.6
+  },
+  "redis-timeout": {
+    "profile": "lite",
+    "type": "any",
+    "of": [
+      {
+        "type": "prom-gauge",
+        "query": "sum(rate(http_server_requests_seconds_sum{job=\"account-service\",uri=\"/accounts/{id}\"}[1m])) / sum(rate(http_server_requests_seconds_count{job=\"account-service\",uri=\"/accounts/{id}\"}[1m]))",
+        "op": ">",
+        "threshold": 1
+      },
+      {
+        "type": "prom-counter",
+        "query": "sum(http_server_requests_seconds_count{job=\"transfer-service\",uri=\"/transfers\",status=\"500\"}) or vector(0)",
+        "threshold": 0
+      }
+    ]
+  }
+}

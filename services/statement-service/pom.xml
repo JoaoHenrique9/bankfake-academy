@@ -19,6 +19,11 @@
   <dependencies>
     <dependency>
       <groupId>com.bankfake</groupId>
+      <artifactId>chaos-agent</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.bankfake</groupId>
       <artifactId>bankfake-common</artifactId>
       <version>${project.version}</version>
     </dependency>

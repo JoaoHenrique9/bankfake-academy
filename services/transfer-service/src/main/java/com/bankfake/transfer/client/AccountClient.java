@@ -21,7 +21,7 @@ public class AccountClient {
     private final RestClient client;
 
     public AccountClient(RestClient.Builder builder, @Value("${bankfake.clients.account.url}") String baseUrl) {
-        this.client = HttpClients.build(builder, baseUrl);
+        this.client = HttpClients.build(builder, baseUrl, "account");
     }
 
     public AccountDto get(UUID id) {

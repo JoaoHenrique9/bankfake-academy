@@ -54,6 +54,9 @@ class StatementConsumerIT {
     @Autowired
     ObjectMapper mapper;
 
+    @Autowired
+    com.bankfake.chaos.jvm.ConsumerLagFault consumerLag;
+
     private void publish(TransferEvent event) throws Exception {
         publishRaw(event.transferId(), mapper.writeValueAsString(event));
     }
@@ -133,5 +136,19 @@ class StatementConsumerIT {
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(statement(sFrom)).hasSize(1));
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(statement(from)).hasSize(1));
         assertThat(statement(to)).hasSize(1);
+    }
+
+    @Test
+    void consumerLagChaosDelaysProcessingUntilStopped() throws Exception {
+        String from = "acc-" + UUID.randomUUID();
+        consumerLag.start(java.util.Map.of("delayMs", "20000"));
+        try {
+            publish(event(UUID.randomUUID().toString(), "COMPLETED", from, "acc-" + UUID.randomUUID()));
+            Thread.sleep(2000);
+            assertThat(statement(from)).as("atrasado pelo consumer-lag").isEmpty();
+        } finally {
+            consumerLag.stop(); // libera o registro preso
+        }
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertThat(statement(from)).hasSize(1));
     }
 }
