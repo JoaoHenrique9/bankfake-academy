@@ -9,7 +9,7 @@
 # Orcamento: 5,3 GB (full) e 3,2 GB (lite). Os "GB" do orcamento sao tratados como GiB:
 # limite = GB * 1024 MiB (full = 5427,2 MiB; lite = 3276,8 MiB), a mesma base binaria do docker stats.
 #
-# Os mem_limit somam 5250 MiB (full) e 3024 MiB (lite), incluindo o ops-control (320m); o ops-center (16m) soma depois.
+# Os mem_limit somam 5266 MiB (full) e 3040 MiB (lite), incluindo ops-control (320m) e ops-center (16m).
 #
 # Variaveis: LOAD_SECONDS, GATEWAY_URL, PROJECT_PREFIX (padrao "bankfake-"), DRY_RUN=1,
 #            STATS_INPUT=<arquivo> (usa linhas "nome uso" do arquivo em vez do docker stats).

@@ -68,6 +68,7 @@ make down      # derruba tudo, inclusive serviços de perfil
 | `make down`     | Derruba os containers                                       |
 | `make test`     | Executa os testes Maven (`mvn -B test`)                     |
 | `make smoke`    | Executa o teste de fumaça ponta a ponta (`scripts/smoke-e2e.sh full`)  |
+| `make chaos-e2e` | Injeta e corrige cada falha do catálogo, perfil full (`scripts/chaos-e2e.sh full`) |
 
 ## Configuração
 
@@ -93,6 +94,74 @@ no host) para parar/subir containers e lançar o Pumba. Quem alcança a porta 80
 127.0.0.1) ou o container tem, na prática, controle do Docker do host. Não exponha a porta nem use
 em máquinas compartilhadas ou de produção.
 
+## Plano de controle (Fase 2)
+
+O ops-control injeta e corrige falhas na stack. Você opera pela UI **ops-center**, em
+<http://localhost:8000> (porta publicada só em `127.0.0.1`), com duas telas:
+
+- **Sandbox** (`#/sandbox`): um botão por falha do catálogo, mais a regra de endpoint personalizada.
+- **Chaos Center** (`#/chaos`): ativa várias falhas ao mesmo tempo, mostra as ativas e desliga uma a uma ou todas.
+
+O nginx da UI encaminha `/api` ao ops-control (`127.0.0.1:8090` no host). A UI não fala direto com
+os `/chaos` dos serviços: quem fala com eles é o ops-control, com o token descrito em
+[Token do caos](#token-do-caos).
+
+**Token:** antes de subir a stack, troque o valor padrão `troque-este-valor` de `CHAOS_TOKEN`
+(veja [Token do caos](#token-do-caos)). O ops-control usa o mesmo valor.
+
+**Socket do Docker:** o ops-control controla containers do host. Leia o
+[aviso sobre o socket](#aviso-socket-do-docker-ops-control) antes de usar.
+
+### Catálogo de falhas
+
+São 22 falhas. A coluna *Perfil mínimo* é o menor perfil que a suporta. Uma falha `full` no perfil
+lite aparece bloqueada na UI, e a API responde 409 `requer perfil completo`. As falhas de rede com
+Pumba (`packet-loss` e `network-delay`) ficam indisponíveis quando o Pumba não consegue rodar.
+
+| Id | Nome | Camada | Perfil mínimo |
+|----|------|--------|---------------|
+| `success` | Sucesso | `CONTAINER` | `lite` |
+| `database-down` | Banco de dados fora do ar | `CONTAINER` | `lite` |
+| `redis-down` | Redis fora do ar | `CONTAINER` | `lite` |
+| `kafka-down` | Kafka fora do ar | `CONTAINER` | `full` |
+| `fraud-service-down` | Serviço de fraude fora do ar | `CONTAINER` | `full` |
+| `external-bank-timeout` | Timeout no banco externo | `NETWORK` | `full` |
+| `slow-query` | Consulta lenta | `NETWORK` | `lite` |
+| `redis-timeout` | Timeout no Redis | `NETWORK` | `lite` |
+| `http-500` | HTTP 500 | `ENDPOINT` | `lite` |
+| `high-latency` | Latência alta | `ENDPOINT` | `lite` |
+| `circuit-breaker-open` | Circuit breaker aberto | `ENDPOINT` | `full` |
+| `notification-failure` | Falha na notificação | `JVM` | `full` |
+| `memory-leak` | Vazamento de memória | `JVM` | `lite` |
+| `cpu-spike` | Pico de CPU | `JVM` | `lite` |
+| `thread-exhaustion` | Esgotamento de threads | `JVM` | `lite` |
+| `connection-pool` | Pool de conexões esgotado | `JVM` | `lite` |
+| `deadlock` | Deadlock | `JVM` | `lite` |
+| `consumer-lag` | Atraso no consumidor | `JVM` | `full` |
+| `retry-storm` | Tempestade de retentativas | `JVM` | `full` |
+| `dlq-growth` | Crescimento da DLQ | `JVM` | `full` |
+| `packet-loss` | Perda de pacotes | `NETWORK` | `full` |
+| `network-delay` | Atraso de rede | `NETWORK` | `full` |
+
+As imagens do Pumba são `gaiaadm/pumba:1.6.0` e `nicolaka/netshoot:v0.13`, configuráveis em
+`ops.pumba.image` e `ops.pumba.tc-image`.
+
+### Teste ponta a ponta do catálogo
+
+`make chaos-e2e` (equivale a `scripts/chaos-e2e.sh full`) injeta cada falha disponível e verifica o
+ciclo completo: espera o sinal da falha aparecer (até 120 s), corrige, e espera o evento
+`fault.recovered` (até 180 s). Os sinais de cada falha ficam em `scripts/chaos-signals.json`. Para
+rodar só algumas falhas, use `ONLY` com ids separados por vírgula, por exemplo
+`ONLY=database-down,redis-down scripts/chaos-e2e.sh lite`. Pré-requisitos: `curl`, `jq`,
+`docker compose` e a stack já no ar.
+
+Cada falha imprime `OK`, `FAIL` ou `SKIP`; o código de saída é 1 se houver algum `FAIL`. `SKIP` não
+é erro: a falha está indisponível no ambiente (`packet-loss` e `network-delay` precisam do módulo
+`sch_netem` do kernel, que a sandbox de nuvem não tem, mas o Docker Desktop e o WSL2 têm) ou é do
+perfil full rodando em lite.
+
+Última execução (sandbox de nuvem, perfil full): **20 OK, 0 FAIL, 2 SKIP** (`packet-loss` e `network-delay`).
+
 ## Verificação ponta a ponta
 
 Pré-requisitos: `curl`, `jq` e `docker compose` no host; a stack já no ar.
@@ -102,6 +171,7 @@ make up && scripts/smoke-e2e.sh full                 # perfil completo
 make down && make up-lite && scripts/smoke-e2e.sh lite
 scripts/measure-memory.sh full                       # ~2 min de carga leve + docker stats
 scripts/measure-memory.sh lite
+make chaos-e2e                                      # catálogo de falhas (perfil full)
 scripts/test-scripts.sh                              # testa os próprios scripts (sem docker)
 ```
 
@@ -118,15 +188,24 @@ Traces, logs e métricas levam alguns segundos para aparecer; o script faz polli
 total passar de 5,3 GB (`full`) ou 3,2 GB (`lite`). Os "GB" do orçamento são tratados como GiB
 (5,3 × 1024 = 5427,2 MiB e 3,2 × 1024 = 3276,8 MiB), a mesma base binária do `docker stats`.
 
-Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5250 MiB** (alvo 5300),
-**lite = 3024 MiB** (alvo 3200). Composição: dados 272 (postgres 160, redis 64, toxiproxy 48);
+Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5266 MiB** (alvo 5300),
+**lite = 3040 MiB** (alvo 3200). Composição: dados 272 (postgres 160, redis 64, toxiproxy 48);
 serviços Java 448 cada (6 no full = 2688; 3 no lite = 1344); kafka 700 e banco externo simulado 150
 (só full); observabilidade 1120 no full / 1088 no lite (collector 96, tempo/loki/prometheus 256 cada,
-grafana 160, exporters 32 cada: 3 no full, 2 no lite); ops-control 320 (ambos; o ops-center, 16, entra na Task 10).
+grafana 160, exporters 32 cada: 3 no full, 2 no lite); plano de controle 336 nos dois perfis (ops-control 320 e ops-center 16).
 
-Valores medidos (preencher após rodar nos dois perfis):
+Valores medidos numa sandbox Linux na nuvem, em 2026-12-13 (`docker stats` após 120 s de carga leve):
 
 | Perfil | Total medido (MiB) | Limite (MiB) | Maior consumidor | Data |
 |--------|--------------------|--------------|------------------|------|
-| full   | a medir            | 5427,2       | a medir          | a medir |
-| lite   | a medir            | 3276,8       | a medir          | a medir |
+| full   | 3905,5             | 5427,2       | account-service (435,0) | 2026-12-13 |
+| lite   | 2101,2             | 3276,8       | account-service (434,0) | 2026-12-13 |
+
+Esses números são de uma sandbox Linux. No Docker Desktop (Windows ou macOS) ou no WSL2 podem ser
+diferentes: meça de novo com `scripts/measure-memory.sh full` e `scripts/measure-memory.sh lite`.
+
+Os serviços Java de negócio (account, transfer, fraud, statement e notification) ficaram entre
+~407 e ~435 MiB dos 448 MiB de limite; o api-gateway ficou entre ~351 e ~356 MiB. Com isso, o
+`OOMKilled` pelo cgroup durante a falha `memory-leak` é esperado: é o que a falha faz, e o container
+reinicia. Se um serviço sofrer OOM em outra falha (como `high-latency`), é a folga apertada conhecida
+desses limites, não defeito da falha. O orçamento de 5300 MiB não tem folga para aumentar esses limites.
