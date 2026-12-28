@@ -1,11 +1,12 @@
 package com.bankfake.ops.fault;
 
+import com.bankfake.ops.load.LoadStartException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
-/** Erros da API de falhas em problem+json (RFC 7807). */
+/** Erros das APIs de falhas e de carga em problem+json (RFC 7807). */
 @RestControllerAdvice
 public class FaultErrorHandler {
 
@@ -27,6 +28,11 @@ public class FaultErrorHandler {
     @ExceptionHandler(FaultInjectionException.class)
     public ProblemDetail injectionFailed(FaultInjectionException ex) {
         return problem(HttpStatus.BAD_GATEWAY, "Injeção falhou", ex.getMessage());
+    }
+
+    @ExceptionHandler(LoadStartException.class)
+    public ProblemDetail loadNotStarted(LoadStartException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "A carga não começou", ex.getMessage());
     }
 
     private static ProblemDetail problem(HttpStatus status, String title, String detail) {

@@ -53,7 +53,7 @@
 1. **Prometheus ou Docker fora do ar:** `/api/overview` responde 200 com o que tiver; não vira 500. Task 1.
 2. **Serviço lento com carga ligada** (alvo de quase todas as falhas): requisições em voo nunca passam de `users`; o excesso é `dropped`. Task 2.
 3. **Dois "Iniciar" ao mesmo tempo:** um 201 e um 409. Task 2.
-4. **Parar durante a preparação ou com requisições presas:** termina em `STOPPED` sem esperar o timeout, e as regras de base são removidas. Task 2.
+4. **Parar durante a preparação ou com requisições presas:** termina em `STOPPED` sem esperar as requisições presas (na preparação, depois da conta que está sendo criada), e as regras de base são removidas. Task 2.
 5. **Recarregar a página com a carga ligada:** o gráfico volta com a série, e o SSE continua dela. Task 4.
 
 ---
