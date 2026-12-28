@@ -1,4 +1,12 @@
-import type { ActiveFault, EndpointRule, FaultDescriptor } from './types';
+import type {
+  ActiveFault,
+  EndpointRule,
+  FaultDescriptor,
+  LoadConfig,
+  LoadStatus,
+  Overview,
+  Portal,
+} from './types';
 
 const BASE = '/api';
 
@@ -64,4 +72,25 @@ export function createEndpointRule(
     '/endpoint-rules',
     json('POST', { service, rule, durationSeconds }),
   );
+}
+
+export function getOverview(): Promise<Overview> {
+  return request<Overview>('/overview');
+}
+
+export function getPortal(): Promise<Portal> {
+  return request<Portal>('/portal');
+}
+
+// Carga atual ou a última; undefined (204) se nunca houve.
+export function getLoad(): Promise<LoadStatus | undefined> {
+  return request<LoadStatus | undefined>('/load');
+}
+
+export function startLoad(config: LoadConfig): Promise<LoadStatus> {
+  return request<LoadStatus>('/load', json('POST', config));
+}
+
+export function stopLoad(): Promise<void> {
+  return request<void>('/load', { method: 'DELETE' });
 }

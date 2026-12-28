@@ -6,6 +6,7 @@ import {
 } from '../api';
 import { EndpointRuleForm } from '../components/EndpointRuleForm';
 import { FaultCard } from '../components/FaultCard';
+import { errorText } from '../format';
 import type { EndpointRule, FaultDescriptor, Layer } from '../types';
 
 const LAYER_ORDER: Layer[] = ['CONTAINER', 'NETWORK', 'JVM', 'ENDPOINT'];
@@ -19,10 +20,6 @@ const LAYER_TITLES: Record<Layer, string> = {
 interface Feedback {
   kind: 'ok' | 'error';
   text: string;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Erro inesperado.';
 }
 
 export function Sandbox() {

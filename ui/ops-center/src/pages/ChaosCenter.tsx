@@ -3,15 +3,12 @@ import { correct, correctAll, getActive, getCatalog, inject } from '../api';
 import { ActiveFaultRow } from '../components/ActiveFaultRow';
 import { defaultParams } from '../components/FaultCard';
 import { subscribe } from '../events';
+import { errorText } from '../format';
 import type { ActiveFault, FaultDescriptor, FaultEventType } from '../types';
 
 // Linhas recuperadas ficam visíveis por um tempo e depois saem da lista.
 const RECOVERED_VISIBLE_MS = 30_000;
 const CUSTOM_ENDPOINT = 'custom-endpoint';
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Erro inesperado.';
-}
 
 function upsertFault(list: ActiveFault[], fault: ActiveFault): ActiveFault[] {
   const index = list.findIndex((item) => item.id === fault.id);

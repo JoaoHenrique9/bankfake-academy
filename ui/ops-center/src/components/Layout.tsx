@@ -1,10 +1,14 @@
 import type { ReactNode } from 'react';
 
-export type Screen = 'sandbox' | 'chaos';
+export type Screen = 'mission' | 'load' | 'traces' | 'sandbox' | 'chaos' | 'portal';
 
-const SCREENS: { id: Screen; label: string }[] = [
+export const SCREENS: { id: Screen; label: string }[] = [
+  { id: 'mission', label: 'Mission Control' },
+  { id: 'load', label: 'Load Generator' },
+  { id: 'traces', label: 'Trace Explorer' },
   { id: 'sandbox', label: 'Sandbox' },
   { id: 'chaos', label: 'Chaos Center' },
+  { id: 'portal', label: 'Developer Portal' },
 ];
 
 export function Layout({

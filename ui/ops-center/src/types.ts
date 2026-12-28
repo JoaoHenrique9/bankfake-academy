@@ -64,3 +64,100 @@ export type FaultEventType =
   | 'fault.recovered'
   | 'fault.recovery_timeout'
   | 'fault.failed';
+
+// Contratos da Fase 3 (Mission Control, Load Generator e Developer Portal).
+
+export type ComponentStatus = 'UP' | 'DEGRADED' | 'DOWN' | 'UNKNOWN' | 'BLOCKED';
+
+export interface OverviewComponent {
+  id: string;
+  name: string;
+  status: ComponentStatus;
+  reasons: string[];
+  cpuPercent: number | null;
+  memoryMb: number | null;
+  memoryLimitMb: number | null;
+  rps: number | null;
+  errorRatio: number | null;
+  p99Ms: number | null;
+}
+
+export interface OverviewAlert {
+  name: string;
+  family: string | null;
+  severity: string | null;
+  state: string;
+  component: string | null;
+  summary: string;
+  activeAt: string | null;
+}
+
+export interface Overview {
+  profile: Profile;
+  generatedAt: string;
+  prometheusAvailable: boolean;
+  dockerAvailable: boolean;
+  components: OverviewComponent[];
+  alerts: OverviewAlert[];
+  incidents: ActiveFault[];
+}
+
+export interface PortalService {
+  id: string;
+  name: string;
+  description: string;
+  swaggerUrl: string;
+  openApiUrl: string;
+  available: boolean;
+  unavailableReason: string | null;
+}
+
+export interface Portal {
+  profile: Profile;
+  grafanaUrl: string;
+  services: PortalService[];
+}
+
+export type LoadPattern = 'CONSTANT' | 'RAMP' | 'BURST';
+export type LoadOperation = 'balance' | 'transfer' | 'interbank' | 'statement' | 'notification';
+export type LoadMix = Record<LoadOperation, number>;
+
+export interface LoadConfig {
+  pattern: LoadPattern;
+  rps: number;
+  peakRps: number;
+  users: number;
+  durationSeconds: number;
+  mix: LoadMix;
+  baseLatencyMs: number;
+  baseErrorPercent: number;
+  businessErrorPercent: number;
+}
+
+export interface LoadTick {
+  second: number;
+  targetRps: number;
+  achievedRps: number;
+  errorRps: number;
+  inFlight: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  p99Ms: number | null;
+}
+
+export interface LoadStatus {
+  id: string;
+  state: 'STARTING' | 'RUNNING' | 'FINISHED' | 'STOPPED';
+  config: LoadConfig;
+  startedAt: string;
+  endsAt: string;
+  totals: {
+    sent: number;
+    dropped: number;
+    byStatus: Record<string, number>;
+    p50Ms: number | null;
+    p95Ms: number | null;
+    p99Ms: number | null;
+  };
+  series: LoadTick[];
+}
