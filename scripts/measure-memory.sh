@@ -119,7 +119,8 @@ collect_stats() {
   if [ -n "$STATS_INPUT" ]; then
     cat "$STATS_INPUT"
   else
-    docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | awk -v p="$PROJECT_PREFIX" 'index($1, p) == 1'
+    docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | awk -v p="$PROJECT_PREFIX" 'index($1, p) == 1 && $1 !~ /-runner-run-/'
+    # (o container runner dos testes, bankfake-runner-run-*, fica fora da soma)
   fi
 }
 

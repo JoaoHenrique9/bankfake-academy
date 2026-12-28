@@ -16,7 +16,8 @@
 # e conhecido de antemao e o Tempo/Loki sao consultados por ele.
 #
 # Variaveis: DRY_RUN=1 (imprime os comandos sem executar), POLL_TIMEOUT (padrao 40s), READY_TIMEOUT (120s),
-#            GATEWAY_URL, TEMPO_URL, LOKI_URL, PROM_URL.
+#            GATEWAY_URL, TEMPO_URL, LOKI_URL, PROM_URL, SWAGGER_HOST (padrao "localhost"; "service" usa o
+#            nome de cada servico na rede do Compose, como no container runner).
 set -euo pipefail
 
 MODE="${1:-full}"
@@ -28,6 +29,7 @@ POLL_TIMEOUT="${POLL_TIMEOUT:-40}"
 POLL_INTERVAL="${POLL_INTERVAL:-2}"
 READY_TIMEOUT="${READY_TIMEOUT:-120}"
 DRY_RUN="${DRY_RUN:-0}"
+SWAGGER_HOST="${SWAGGER_HOST:-localhost}"
 
 PASS=0
 FAILS=0
@@ -195,7 +197,7 @@ check_metric() {
 # --- check 4: swagger -------------------------------------------------------------------------
 
 check_swagger() {
-  local entry name port code
+  local entry name port code host
   for entry in api-gateway:8080 account-service:8081 transfer-service:8082 fraud-service:8083 \
                statement-service:8084 notification-service:8085; do
     name="${entry%%:*}"
@@ -204,7 +206,8 @@ check_swagger() {
       skip "swagger $name" "lite"
       continue
     fi
-    code=$(http_code "http://localhost:$port/v3/api-docs")
+    if [ "$SWAGGER_HOST" = "service" ]; then host="$name"; else host="$SWAGGER_HOST"; fi
+    code=$(http_code "http://$host:$port/v3/api-docs")
     if [ "$code" = "200" ] || [ "$DRY_RUN" = "1" ]; then
       ok "swagger $name (:$port/v3/api-docs)"
     else
