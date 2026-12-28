@@ -10,7 +10,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-/** Difunde eventos de falha por SSE, um {@link SseEmitter} por cliente. */
+/** Difunde eventos de falha e de carga por SSE, um {@link SseEmitter} por cliente. */
 @Component
 public class OpsEvents {
 
@@ -33,9 +33,14 @@ public class OpsEvents {
     }
 
     public void publish(String type, ActiveFault fault) {
+        broadcast(type, fault);
+    }
+
+    /** Envia {@code payload} como JSON a todos os clientes, com {@code type} no nome do evento. */
+    public void broadcast(String type, Object payload) {
         for (SseEmitter emitter : emitters) {
             try {
-                emitter.send(SseEmitter.event().name(type).data(fault));
+                emitter.send(SseEmitter.event().name(type).data(payload));
             } catch (IOException | IllegalStateException e) {
                 emitters.remove(emitter);
                 log.debug("Cliente SSE removido ao publicar {}", type);

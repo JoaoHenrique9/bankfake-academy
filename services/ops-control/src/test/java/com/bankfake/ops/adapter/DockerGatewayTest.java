@@ -381,4 +381,35 @@ class DockerGatewayTest {
         assertThat(gateway.pumbaAvailable()).isTrue();
         assertThat(queued).hasSize(1);                     // disponível: nada novo
     }
+
+    @Test
+    void projectContainersReadsStateAndHealth() {
+        Container pg = container("pg", "postgres", "bankfake", "running");
+        when(pg.getStatus()).thenReturn("Up 3 minutes (healthy)");
+        Container kafka = container("kf", "kafka", "bankfake", "running");
+        when(kafka.getStatus()).thenReturn("Up 2 seconds (health: starting)");
+        Container redis = container("rd", "redis", "bankfake", "exited");
+        when(redis.getStatus()).thenReturn("Exited (0) 5 seconds ago");
+        Container other = container("x", "account-service", "outro", "running");
+        containers(pg, kafka, redis, other);
+
+        assertThat(gateway.projectContainers()).containsOnly(
+                Map.entry("postgres", new DockerGateway.ContainerStatus("pg", "running", "healthy")),
+                Map.entry("kafka", new DockerGateway.ContainerStatus("kf", "running", "starting")),
+                Map.entry("redis", new DockerGateway.ContainerStatus("rd", "exited", null)));
+    }
+
+    @Test
+    void usageComputesCpuAndSubtractsPageCache() throws Exception {
+        // 0,5 núcleo de 4: 50 ms de CPU em 400 ms de sistema somado
+        var sample = new com.fasterxml.jackson.databind.ObjectMapper().readValue("""
+                {"cpu_stats":{"cpu_usage":{"total_usage":150000000},"system_cpu_usage":1400000000,"online_cpus":4},
+                 "precpu_stats":{"cpu_usage":{"total_usage":100000000},"system_cpu_usage":1000000000,"online_cpus":4},
+                 "memory_stats":{"usage":209715200,"limit":469762048,"stats":{"inactive_file":104857600}}}
+                """, com.github.dockerjava.api.model.Statistics.class);
+
+        assertThat(DockerGateway.usageOf(sample)).contains(new DockerGateway.ContainerUsage(50.0, 100.0, 448.0));
+        assertThat(DockerGateway.usageOf(null)).isEmpty();
+        assertThat(DockerGateway.usageOf(new com.github.dockerjava.api.model.Statistics())).isEmpty();
+    }
 }

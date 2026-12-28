@@ -64,6 +64,37 @@ ops:
     notification-service:
       url: http://notification-service:8085
 
+  gateway:
+    url: ${GATEWAY_URL:http://api-gateway:8080}
+  # Endereços que o navegador do aluno abre (portas publicadas em 127.0.0.1 pelo Compose).
+  portal:
+    grafana-url: ${GRAFANA_PUBLIC_URL:http://localhost:3000}
+    services:
+      - id: api-gateway
+        name: API Gateway
+        description: Porta de entrada. Roteia /api/** e gera o X-Request-Id.
+        url: http://localhost:8080
+      - id: account-service
+        name: Account
+        description: Contas, saldo, débito e crédito. Cache de saldo no Redis.
+        url: http://localhost:8081
+      - id: transfer-service
+        name: Transfer
+        description: Orquestra a transferência entre contas, antifraude e banco externo.
+        url: http://localhost:8082
+      - id: fraud-service
+        name: Fraud
+        description: Score de risco por valor e velocidade das transações.
+        url: http://localhost:8083
+      - id: statement-service
+        name: Statement
+        description: Extrato montado a partir dos eventos do Kafka.
+        url: http://localhost:8084
+      - id: notification-service
+        name: Notification
+        description: Notificações por evento, com retentativas e DLQ.
+        url: http://localhost:8085
+
 bankfake:
   profile: ${BANKFAKE_PROFILE:full}
 

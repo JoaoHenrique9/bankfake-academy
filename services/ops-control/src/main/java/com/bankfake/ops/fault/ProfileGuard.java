@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ProfileGuard {
 
-    static final String REQUIRES_FULL = "requer perfil completo";
+    public static final String REQUIRES_FULL = "requer perfil completo";
 
     private final Profile profile;
     private final Set<String> profileServices;
@@ -22,6 +22,15 @@ public class ProfileGuard {
         this.profile = Profile.valueOf(profile.trim().toLowerCase());
         this.profileServices = Set.copyOf(this.profile == Profile.lite ? lite : full);
         this.knownServices = Set.copyOf(full);
+    }
+
+    public Profile profile() {
+        return profile;
+    }
+
+    /** O serviço faz parte do perfil em execução. */
+    public boolean runs(String service) {
+        return profileServices.contains(service);
     }
 
     /** Por que o perfil atual bloqueia a falha (hoje: só falhas full-only no lite); vazio se não bloqueia. */

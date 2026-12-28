@@ -7,10 +7,13 @@ import com.github.dockerjava.api.exception.NotModifiedException;
 import com.github.dockerjava.api.model.Bind;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.HostConfig;
+import com.github.dockerjava.api.model.Statistics;
+import com.github.dockerjava.core.InvocationBuilder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -129,6 +132,90 @@ public class DockerGateway {
                 return false;
             }
         });
+    }
+
+    /** Estado de um container do projeto; {@code health} é nulo quando não há healthcheck. */
+    public record ContainerStatus(String id, String state, String health) { }
+
+    /** Uso de um container no instante da amostra. CPU em % de um núcleo (200 = dois núcleos), como o docker stats. */
+    public record ContainerUsage(double cpuPercent, double memoryMb, double memoryLimitMb) { }
+
+    /**
+     * Containers deste projeto Compose por serviço, numa única chamada ao Docker. A saúde vem do texto de status
+     * ("Up 3 minutes (healthy)"), o que evita um inspect por container.
+     */
+    public Map<String, ContainerStatus> projectContainers() {
+        List<Container> all = dockerCall("listar os containers do projeto", () ->
+                docker.listContainersCmd().withShowAll(true)
+                        .withLabelFilter(List.of(PROJECT_LABEL + "=" + composeProject)).exec());
+        Map<String, ContainerStatus> byService = new java.util.HashMap<>();
+        for (Container c : all) {
+            if (c.getLabels() == null || !composeProject.equals(c.getLabels().get(PROJECT_LABEL))) {
+                continue;
+            }
+            String service = c.getLabels().get(SERVICE_LABEL);
+            if (service != null) {
+                byService.put(service, new ContainerStatus(c.getId(), c.getState(), healthOf(c.getStatus())));
+            }
+        }
+        return byService;
+    }
+
+    private static String healthOf(String status) {
+        if (status == null) {
+            return null;
+        }
+        if (status.contains("(healthy)")) {
+            return "healthy";
+        }
+        if (status.contains("(unhealthy)")) {
+            return "unhealthy";
+        }
+        return status.contains("(health: starting)") ? "starting" : null;
+    }
+
+    /**
+     * Uma amostra da Docker Stats API. Leva de 1 a 2 s (o Docker mede dois instantes para calcular a CPU): não chame
+     * na thread de uma requisição. Vazio se o container sumiu ou não respondeu.
+     */
+    public Optional<ContainerUsage> usage(String containerId) {
+        return dockerCall("ler o uso do container " + containerId, () -> {
+            try (var callback = docker.statsCmd(containerId).withNoStream(true)
+                    .exec(new InvocationBuilder.AsyncResultCallback<Statistics>())) {
+                return usageOf(callback.awaitResult());
+            } catch (NotFoundException e) {
+                return Optional.empty();
+            } catch (java.io.IOException e) {
+                throw new AdapterException("falha ao fechar a leitura de uso de " + containerId, e);
+            }
+        });
+    }
+
+    /** Mesmas contas do {@code docker stats}: delta de CPU sobre delta do sistema, e memória sem o cache de páginas. */
+    static Optional<ContainerUsage> usageOf(Statistics s) {
+        if (s == null || s.getMemoryStats() == null || s.getMemoryStats().getUsage() == null) {
+            return Optional.empty();
+        }
+        double cpu = 0;
+        var now = s.getCpuStats();
+        var before = s.getPreCpuStats();
+        if (now != null && before != null && now.getSystemCpuUsage() != null && before.getSystemCpuUsage() != null
+                && now.getCpuUsage() != null && before.getCpuUsage() != null) {
+            double used = now.getCpuUsage().getTotalUsage() - before.getCpuUsage().getTotalUsage();
+            double system = now.getSystemCpuUsage() - before.getSystemCpuUsage();
+            long cores = now.getOnlineCpus() == null ? 1 : now.getOnlineCpus();
+            cpu = system > 0 && used > 0 ? used / system * cores * 100 : 0;
+        }
+        var memory = s.getMemoryStats();
+        long cache = 0;
+        if (memory.getStats() != null) {
+            Long v2 = memory.getStats().getInactiveFile();
+            Long v1 = memory.getStats().getTotalInactiveFile();
+            cache = v1 != null ? v1 : v2 != null ? v2 : 0;
+        }
+        double mib = 1024.0 * 1024.0;
+        double limit = memory.getLimit() == null ? 0 : memory.getLimit() / mib;
+        return Optional.of(new ContainerUsage(cpu, Math.max(0, memory.getUsage() - cache) / mib, limit));
     }
 
     public boolean allHealthy(Set<String> services) {

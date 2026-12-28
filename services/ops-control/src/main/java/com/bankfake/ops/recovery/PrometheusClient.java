@@ -2,8 +2,11 @@ package com.bankfake.ops.recovery;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalDouble;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -45,6 +48,38 @@ public class PrometheusClient {
         List<String> names = new ArrayList<>();
         query(liteProfile ? CAUSE_ALERTS_LITE_QUERY : CAUSE_ALERTS_QUERY).forEach(r -> names.add(r.path("metric").path("alertname").asText("?")));
         return names;
+    }
+
+    /** Resultado de uma consulta agregada por {@code service}; valores NaN (sem tráfego) ficam de fora. */
+    public Map<String, Double> byService(String promql) {
+        Map<String, Double> values = new HashMap<>();
+        for (JsonNode row : query(promql)) {
+            double value = Double.parseDouble(row.path("value").path(1).asText("NaN"));
+            String service = row.path("metric").path("service").asText("");
+            if (!service.isEmpty() && Double.isFinite(value)) {
+                values.put(service, value);
+            }
+        }
+        return values;
+    }
+
+    /** Alerta pendente ou disparado, como o Prometheus devolve em {@code /api/v1/alerts}. */
+    public record PromAlert(Map<String, String> labels, String summary, String state, Instant activeAt) { }
+
+    public List<PromAlert> alerts() {
+        JsonNode body = client.get().uri("/api/v1/alerts").retrieve().body(JsonNode.class);
+        if (body == null || !"success".equals(body.path("status").asText())) {
+            throw new IllegalStateException("resposta inválida do Prometheus");
+        }
+        List<PromAlert> alerts = new ArrayList<>();
+        for (JsonNode a : body.path("data").path("alerts")) {
+            Map<String, String> labels = new HashMap<>();
+            a.path("labels").properties().forEach(e -> labels.put(e.getKey(), e.getValue().asText()));
+            String activeAt = a.path("activeAt").asText("");
+            alerts.add(new PromAlert(labels, a.path("annotations").path("summary").asText(""),
+                    a.path("state").asText(), activeAt.isEmpty() ? null : Instant.parse(activeAt)));
+        }
+        return alerts;
     }
 
     private JsonNode query(String promql) {
