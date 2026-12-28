@@ -1,6 +1,7 @@
 package com.bankfake.chaos.jvm;
 
 import com.bankfake.chaos.JvmFault;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -8,18 +9,39 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** Vazamento de memória: retém {@code chunkMb} MiB a cada {@code intervalMs} ms até o {@code stop}. */
+/**
+ * Vazamento de memória: retém {@code chunkMb} MiB a cada {@code intervalMs} ms até o {@code stop}. Enche o heap até
+ * {@link #HEAP_FULL} e continua em memória direta: o heap máximo cabe no limite do container, então só assim o
+ * processo chega ao OOMKilled de verdade em vez de parar num OutOfMemoryError.
+ */
 public class MemoryLeakFault implements JvmFault {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryLeakFault.class);
     private static final int MIB = 1024 * 1024;
 
-    private final List<byte[]> retained = new ArrayList<>();
+    static final double HEAP_FULL = 0.92;
+
+    private final DoubleSupplier heapUsage;
+    private final List<Object> retained = new ArrayList<>();
     private final AtomicLong retainedBytes = new AtomicLong();
     private ScheduledExecutorService scheduler;
+
+    public MemoryLeakFault() {
+        this(MemoryLeakFault::currentHeapUsage);
+    }
+
+    MemoryLeakFault(DoubleSupplier heapUsage) {
+        this.heapUsage = heapUsage;
+    }
+
+    private static double currentHeapUsage() {
+        Runtime runtime = Runtime.getRuntime();
+        return (double) (runtime.totalMemory() - runtime.freeMemory()) / runtime.maxMemory();
+    }
 
     @Override
     public String kind() {
@@ -43,13 +65,14 @@ public class MemoryLeakFault implements JvmFault {
     }
 
     private void leak(int chunkMb) {
-        byte[] chunk = new byte[chunkMb * MIB];
+        int bytes = chunkMb * MIB;
+        Object chunk = heapUsage.getAsDouble() < HEAP_FULL ? new byte[bytes] : ByteBuffer.allocateDirect(bytes);
         synchronized (this) {
             if (scheduler == null) {
                 return; // stop concorrente: não retém mais nada
             }
             retained.add(chunk);
-            retainedBytes.addAndGet(chunk.length);
+            retainedBytes.addAndGet(bytes);
         }
     }
 

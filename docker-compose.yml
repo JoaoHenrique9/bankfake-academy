@@ -1,12 +1,12 @@
 # BankFake: stack do Compose.
 # Perfis: "lite" (dados + gateway/account/transfer + observabilidade) e "full" (tudo).
-# Orçamento de memória (mem_limit): dados = postgres 160m + redis 64m + toxiproxy 48m = 272m.
-# A meta de 250 MB para Postgres+Redis+Toxiproxy foi relaxada para 272 MB por decisão do
-# controlador: o Postgres precisa de folga para shared_buffers, conexões e WAL.
-# Kafka 700m (full), banco externo simulado 150m (full), serviços Java 448m cada.
+# Orçamento de memória (mem_limit): dados = postgres 208m + redis 64m + toxiproxy 48m = 320m.
+# A meta de 250 MB para Postgres+Redis+Toxiproxy foi relaxada: o Postgres precisa de folga
+# para shared_buffers, conexões e WAL (com 160m, morria por falta de memória a 200 req/s).
+# Kafka 604m (full), banco externo simulado 150m (full), serviços Java 448m cada, exceto o api-gateway (400m)
+# e account e transfer (512m): estes dois são os que recebem quase toda a carga do Load Generator, e com 448m morriam por falta de memória sem falha injetada.
 # ops-control 320m (lite e full).
-# Somas de mem_limit (teto, não uso): full = 5266 MiB (alvo <= 5300); lite = 3040 MiB (alvo <= 3200).
-# (4930 + 320 + 16 e 2704 + 320 + 16, com o ops-center de 16m.)
+# Somas de mem_limit (teto, não uso): full = 5298 MiB (alvo <= 5300); lite = 3168 MiB (alvo <= 3200).
 
 name: bankfake
 
@@ -20,7 +20,7 @@ services:
     image: postgres:16-alpine
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 160m
+    mem_limit: 208m
     environment:
       POSTGRES_DB: bankfake
       POSTGRES_USER: bankfake
@@ -74,7 +74,7 @@ services:
     image: apache/kafka:3.8.1
     profiles: ["full"]
     restart: unless-stopped
-    mem_limit: 700m
+    mem_limit: 604m
     environment:
       # KRaft, nó único com papéis broker e controller
       CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qg"
@@ -95,7 +95,7 @@ services:
       KAFKA_NUM_PARTITIONS: 3
       KAFKA_LOG_RETENTION_HOURS: 24
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      # Heap fixo em 384m dentro do limite de 700m: JVMs das ferramentas de console e do
+      # Heap fixo em 384m dentro do limite de 604m: JVMs das ferramentas de console e do
       # healthcheck dividem o mesmo cgroup, alem de metaspace/page cache do broker.
       KAFKA_HEAP_OPTS: "-Xmx384m -Xms384m"
     volumes:
@@ -157,7 +157,7 @@ services:
     image: bankfake/account-service
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 448m
+    mem_limit: 512m
     environment:
       OTEL_SERVICE_NAME: account-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
@@ -194,7 +194,7 @@ services:
     image: bankfake/transfer-service
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 448m
+    mem_limit: 512m
     environment:
       OTEL_SERVICE_NAME: transfer-service
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
@@ -243,7 +243,7 @@ services:
     image: bankfake/api-gateway
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 448m
+    mem_limit: 400m
     environment:
       OTEL_SERVICE_NAME: api-gateway
       OTEL_RESOURCE_ATTRIBUTES: service.namespace=bankfake
@@ -403,6 +403,8 @@ services:
     user: "0:0"
     environment:
       OTEL_JAVAAGENT_ENABLED: "false"
+      # Heap menor que o dos servicos: o limite aqui e 320m, e ~50 MB ficam vivos com a carga ligada.
+      JAVA_OPTS: "-Xmx96m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=48m -Xss512k"
       BANKFAKE_PROFILE: ${BANKFAKE_PROFILE:-full}
       CHAOS_TOKEN: ${CHAOS_TOKEN}
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -471,7 +473,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     environment:
-      GOMEMLIMIT: 200MiB
+      GOMEMLIMIT: 180MiB
     user: "0"
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     volumes:

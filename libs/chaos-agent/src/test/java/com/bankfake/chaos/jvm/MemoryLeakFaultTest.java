@@ -37,4 +37,20 @@ class MemoryLeakFaultTest {
         fault.stop();
         assertThat(fault.active()).isFalse();
     }
+
+    @Test
+    void keepsLeakingOutsideTheHeapWhenItIsFull() throws InterruptedException {
+        var direct = java.lang.management.ManagementFactory.getPlatformMXBeans(
+                java.lang.management.BufferPoolMXBean.class).stream()
+                .filter(p -> p.getName().equals("direct")).findFirst().orElseThrow();
+        long before = direct.getMemoryUsed();
+        MemoryLeakFault full = new MemoryLeakFault(() -> 0.95);
+        try {
+            full.start(Map.of("chunkMb", "1", "intervalMs", "50"));
+            Thread.sleep(600);
+            assertThat(direct.getMemoryUsed() - before).isGreaterThanOrEqualTo(4L * 1024 * 1024);
+        } finally {
+            full.stop();
+        }
+    }
 }

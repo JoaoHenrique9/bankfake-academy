@@ -16,4 +16,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=10 \
   CMD sh -c 'curl -fsS http://localhost:8080/__admin/health >/dev/null 2>&1 || wget -q -O /dev/null http://localhost:8080/__admin/health'
 
-CMD ["--port", "8080", "--disable-banner"]
+# Sem o diario de requisicoes: o WireMock guarda todas na heap, sem limite, e uma carga longa mata o container.
+CMD ["--port", "8080", "--disable-banner", "--no-request-journal"]

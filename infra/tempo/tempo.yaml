@@ -11,12 +11,19 @@ distributor:
         grpc:
           endpoint: 0.0.0.0:4317
 
+# Blocos pequenos: com os padroes (blocos de ate 500 MB, row groups de 100 MB, 4 flushes em paralelo) uma carga
+# alta estourava os 256 MB do container, e ele voltava a morrer a cada boot ao reler o WAL.
 ingester:
   max_block_duration: 5m
+  max_block_bytes: 16000000
+  concurrent_flushes: 1
 
+# Juntar blocos custa uns 200 MB de memoria (buffers do parquet), mais do que cabe no container. Com o limite de
+# 1 byte nenhum par de blocos serve para compactar. Nao usar "disabled: true": isso desligaria tambem a retencao.
 compactor:
   compaction:
     block_retention: 24h
+    max_block_bytes: 1
 
 metrics_generator:
   registry:
@@ -30,6 +37,8 @@ metrics_generator:
 storage:
   trace:
     backend: local
+    block:
+      parquet_row_group_size_bytes: 8000000
     wal:
       path: /var/tempo/wal
     local:

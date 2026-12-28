@@ -65,10 +65,14 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 # Padrão de JVM enxuta. Sem -XX:+ExitOnOutOfMemoryError de propósito:
 # o cenário de vazamento de memória (Fase 2) precisa de OOMKilled real pelo limite do container.
-# Orçamento: heap 256m + metaspace (teto 192m, uso real ~100m) + code cache 48m + threads/GC/agente OTel.
-# Caveat: heap cheio + metaspace no teto passaria de 448m (mem_limit do Compose); na prática o
-# metaspace fica bem abaixo do teto, e o teto só existe para falhar cedo em vazamento de classes.
-ENV JAVA_OPTS="-Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=48m -Xss512k"
+# Orçamento, medido com Native Memory Tracking no transfer-service a 200 req/s: ~260 MB fora do heap (metaspace e
+# classes ~140, símbolos ~46, código ~31, threads, compilador; boa parte é do agente OTel). Com heap de 256m a soma
+# passava do mem_limit só com tráfego normal. O heap vivo fica em torno de 70 MB, então 176m sobra.
+ENV JAVA_OPTS="-Xmx176m -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=48m -Xss512k"
+
+# O glibc cria até 8 arenas de malloc por CPU, e a memória nativa da JVM se espalha por elas. Duas bastam aqui e
+# deixam o consumo parecido em máquinas com poucos ou muitos núcleos.
+ENV MALLOC_ARENA_MAX=2
 
 # Exportação OpenTelemetry padrão (o Compose sobrescreve o que for específico por serviço,
 # como OTEL_SERVICE_NAME).
