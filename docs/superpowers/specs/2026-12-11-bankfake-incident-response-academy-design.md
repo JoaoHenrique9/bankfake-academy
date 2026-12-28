@@ -362,7 +362,7 @@ Fica para as fases seguintes: Mission Control, Load Generator (6.6) e Trace Expl
 **Entregue nesta fase:**
 - [x] 9 Mission Control: saúde dos componentes, métricas por serviço e alertas, na tela inicial.
 - [x] 6.6 Load Generator, com resultados ao vivo.
-- [x] 9 Developer Portal, com os links de Swagger e das ferramentas.
+- [x] 9 Developer Portal, com os links de Swagger e OpenAPI de cada serviço.
 - [x] 9 Trace Explorer, que abre a busca ou um trace pelo ID no Grafana.
 
 Fica para a Fase 4: a tela Home, o modo "só sintomas" do Mission Control e o proxy do Grafana com rastreamento. Até lá, o Trace Explorer aponta direto para o Grafana (`ops.portal.grafana-url`).

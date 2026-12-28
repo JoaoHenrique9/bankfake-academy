@@ -192,7 +192,7 @@ Quatro telas novas na mesma UI, <http://localhost:8000>:
 - **Mission Control** (`#/mission`, tela inicial): saúde de cada componente do perfil, taxa de requisições,
   erros, latência p99, CPU, memória e alertas do Prometheus.
 - **Load Generator** (`#/load`): gera tráfego pelo api-gateway com resultados ao vivo.
-- **Developer Portal** (`#/portal`): links para o Swagger de cada serviço e para as ferramentas.
+- **Developer Portal** (`#/portal`): links para o Swagger e o OpenAPI de cada serviço.
 - **Trace Explorer** (`#/traces`): abre a busca de traces, ou um trace pelo ID, no Grafana (<http://localhost:3000>).
 
 ### Limites do Load Generator
