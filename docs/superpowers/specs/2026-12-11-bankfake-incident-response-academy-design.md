@@ -108,7 +108,7 @@ Todo container tem `mem_limit` no Compose. Números são metas, a serem validada
 
 | Componente | Meta |
 |---|---|
-| 6 serviços Spring (`-Xmx256m`, SerialGC, MaxMetaspaceSize, Xss reduzido, AppCDS) + agente OTel | ~300–380 MB cada |
+| 6 serviços Spring (`-Xmx176m`, SerialGC, MaxMetaspaceSize, Xss reduzido, AppCDS) + agente OTel | ~300–380 MB cada |
 | ops-control | ~350 MB |
 | external-bank-mock (WireMock, `-Xmx96m`) | ~150 MB |
 | Kafka KRaft nó único (heap 512 MB) | ~700 MB |
@@ -334,7 +334,7 @@ Cada fase termina com algo que funciona sozinho.
 
 1. **Fintech observável:** seis serviços, infraestrutura, Compose com perfis e limites de memória, métricas/logs/traces, dashboards, alertas, Swagger. Pronto quando uma transferência aparece com trace completo no Tempo, logs correlacionados no Loki e métricas nos dashboards, dentro do orçamento de memória medido.
 2. **Plano de controle:** ops-control, `chaos-agent`, Toxiproxy, Pumba, falhas por endpoint, todo o catálogo, correção com recuperação verificada, Sandbox e Chaos Center na UI. **[entregue]** (status e decisões na seção 10.1)
-3. **Operação:** Mission Control, Load Generator, Developer Portal, Trace Explorer.
+3. **Operação:** Mission Control, Load Generator, Developer Portal, Trace Explorer. **[entregue]** (status e decisões na seção 10.2)
 4. **Academia:** cenários YAML, missões, validação de evidências, proxy do Grafana com rastreamento, pontuação, histórico, replay e pós-mortem, 12 cenários com solução comentada.
 
 ### 10.1 Status da Fase 2 (plano de controle)
@@ -356,6 +356,23 @@ Fica para as fases seguintes: Mission Control, Load Generator (6.6) e Trace Expl
 - **Janela de 90 s no alerta `DLQCrescendo`** (`increase(bankfake_dlq_total[90s]) > 0`). O alerta zera a tempo de a verificação de recuperação de 180 s passar. Com janela de 5 min, a recuperação seria impossível enquanto a DLQ tivesse mensagens recentes.
 - **Reconciliação no boot é assíncrona.** Falhas órfãs (`ACTIVE` ou `CORRECTING` no SQLite) são revertidas em segundo plano depois do boot, porque a reversão pode esperar o agente voltar (até ~60 s). Por isso a API pode mostrar uma falha ainda `CORRECTING` logo após o restart.
 - **Imagens do Pumba** `gaiaadm/pumba:1.6.0` e `nicolaka/netshoot:v0.13`, ambas no Docker Hub (multi-arch), configuráveis. O plano previa `ghcr.io/alexei-led/*`, que não pôde ser verificado (blobs do ghcr bloqueados no ambiente de nuvem).
+
+### 10.2 Status da Fase 3 (operação)
+
+**Entregue nesta fase:**
+- [x] 9 Mission Control: saúde dos componentes, métricas por serviço e alertas, na tela inicial.
+- [x] 6.6 Load Generator, com resultados ao vivo.
+- [x] 9 Developer Portal, com os links de Swagger e das ferramentas.
+- [x] 9 Trace Explorer, que abre a busca ou um trace pelo ID no Grafana.
+
+Fica para a Fase 4: a tela Home, o modo "só sintomas" do Mission Control e o proxy do Grafana com rastreamento. Até lá, o Trace Explorer aponta direto para o Grafana (`ops.portal.grafana-url`).
+
+**Decisões novas da Fase 3:**
+- **Carga máxima de 200 req/s (pico de 300).** Medido sem erro 5xx no perfil full.
+- **Heap de 176 MB nos serviços Java.** Sob carga, a memória fora da heap chega a cerca de 260 MiB; com `-Xmx256m` o container morria sem falha injetada. Account e transfer passaram a 512 MiB.
+- **`memory-leak` vaza também memória direta** depois de encher a heap, para o container continuar terminando em `OOMKilled`.
+- **Tempo sem compactação de blocos e com no máximo 1200 traces abertos.** Juntar blocos custa cerca de 200 MB, mais do que cabe no container. A retenção de 24 h continua. Todos os traces ficam guardados até 60 req/s; acima disso o Tempo recusa parte dos novos, inteiros, em vez de morrer por falta de memória.
+- **WireMock sem diário de requisições**, que crescia sem limite durante a carga.
 
 ## 11. Deixado para o construtor
 - Portas, nomes de tópicos (além de `transfer-events` e sua DLQ), estrutura de pacotes, versões exatas de bibliotecas e imagens.

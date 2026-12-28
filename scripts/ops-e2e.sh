@@ -46,6 +46,8 @@ poll() { # poll TIMEOUT cmd...: repete a cada 2 s ate sair com 0
   done
 }
 
+http_ok() { [ "$(get -o /dev/null -w '%{http_code}' "$1")" = "200" ]; }
+
 cleanup() { # nunca deixa carga nem falha viva, nem se o script for interrompido
   get -o /dev/null -X DELETE "$OPS_URL/api/load"
   if [ "$REDIS_FAULT" = 1 ]; then get -o /dev/null -X DELETE "$OPS_URL/api/faults"; fi
@@ -82,15 +84,14 @@ start_load() { # $1 = segundos, $2 = latencia de base; imprime o codigo HTTP
 # --- verificacoes --------------------------------------------------------------------------------
 
 check_portal() {
-  local portal id url code expected=6
+  local portal id url expected=6
   if [ "$MODE" = "lite" ]; then expected=3; fi
   portal=$(get "$OPS_URL/api/portal")
   check "portal lista $expected servicos disponiveis" "resposta: $(head -c 200 <<<"$portal")" \
     jq_true "$portal" "(.services | length == 6) and ([.services[] | select(.available)] | length == $expected)"
   while IFS=$'\t' read -r id url; do
     if [ "$SWAGGER_HOST" = "service" ]; then url="${url/localhost/$id}"; fi
-    code=$(get -o /dev/null -w '%{http_code}' "$url")
-    check "swagger $id" "HTTP $code em $url" [ "$code" = "200" ]
+    check "swagger $id" "sem HTTP 200 em $url por 60 s" poll 60 http_ok "$url" # o gateway e o ultimo a subir
   done < <(jq -r '.services[]? | select(.available) | [.id, .openApiUrl] | @tsv' <<<"$portal")
 }
 

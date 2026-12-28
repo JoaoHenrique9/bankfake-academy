@@ -13,7 +13,7 @@
 ## Restrições globais
 
 - Valem as da Fase 2: pt-BR no conteúdo, nomes de telas em inglês, inglês no código, `com.bankfake.ops`, portas só em `127.0.0.1`.
-- Memória: a soma de `mem_limit` não muda (full 5266, lite 3040). O `ops-control` continua com 320m, com carga ligada.
+- Memória: a soma de `mem_limit` fica dentro do alvo (full 5298 de 5300, lite 3168 de 3200). O `ops-control` continua com 320m, com carga ligada.
 - O `ops-control` continua fora das métricas da fintech.
 - Falha real: a latência e a taxa de erro de base da carga são aplicadas pelo `chaos-agent` no serviço, nunca inventadas no gerador.
 - Perfil lite: o que depende de fraud, statement, notification, Kafka ou banco externo aparece bloqueado com `requer perfil completo`.
@@ -67,15 +67,15 @@
 
 - `ContainerStatsCache`: a Docker Stats API leva ~1–2 s por container, então a foto usa o último valor e dispara a atualização em segundo plano quando ele tem mais de 5 s. Sem UI aberta, custo zero. A primeira foto vem sem CPU e memória.
 
-- [ ] **Step 1: Testes que falham**
+- [x] **Step 1: Testes que falham**
   - `OverviewServiceTest`: `healthyStackIsAllUp`; `stoppedContainerIsDown` (motivo `container parado (exited)`); `highErrorRatioDegrades`; `slowP99Degrades`; `firingAlertDegradesItsComponent`; `pendingAlertDoesNotDegrade`; `liteBlocksFullOnlyComponentsAndHidesTheirAlerts`; `prometheusDownStillReportsContainers` (`prometheusAvailable=false`, nenhum alerta); `dockerDownIsUnknownNotError`.
   - `PrometheusClientTest`: `byServiceSkipsNaN`; `alertsParsesLabelsAndState`.
   - `DockerGatewayTest`: `projectContainersReadsStateAndHealth`; `usageComputesCpuAndSubtractsPageCache`.
   - `PortalControllerTest`: seis serviços no full; no lite, três com `requer perfil completo`.
-- [ ] **Step 2:** `mvn -pl services/ops-control -am test` → FAIL.
-- [ ] **Step 3:** implementar.
-- [ ] **Step 4:** o mesmo comando → PASS.
-- [ ] **Step 5: Commit** `feat(ops-control): visão de saúde e portal`.
+- [x] **Step 2:** `mvn -pl services/ops-control -am test` → FAIL.
+- [x] **Step 3:** implementar.
+- [x] **Step 4:** o mesmo comando → PASS.
+- [x] **Step 5: Commit** `feat(ops-control): visão de saúde e portal`.
 
 ### Task 2: `ops-control` — Load Generator
 
@@ -88,13 +88,13 @@
 - `GatewayClient`: `String createAccount(String owner, BigDecimal balance)`, `Result send(LoadOperation, Request)`; `java.net.http.HttpClient` HTTP/1.1 (não prende carrier threads no Java 21), conexão 3 s, resposta 10 s.
 - `LoadPattern.targetRps(LoadConfig, double elapsedSeconds)`.
 
-- [ ] **Step 1: Testes que falham**
+- [x] **Step 1: Testes que falham**
   - `LoadConfigTest`: limites da tabela → `FaultInvalidParamException`; mix vazio → 400; mix com `interbank`, `statement` ou `notification` no lite → 409 `requer perfil completo`; os três perfis em instantes conhecidos.
   - `LatencyHistogramTest`: percentis de 1..100 ms; vazio → nulo; acima de 10 s cai na última faixa.
   - `LoadServiceTest` (gateway WireMock): `reachesTargetRpsAndCountsByStatus`; `slowGatewayNeverExceedsUsersAndDropsTheRest`; `concurrentStartsYieldOneRun`; `stopEndsQuicklyWithRequestsInFlight`; `baseRulesAreInstalledWithExpiryAndRemoved`; `businessErrorsProduce404And422`; `gatewayDownIs502AndLeavesNothingRunning`.
   - `LoadControllerTest`: 204 sem carga; 400 em `problem+json`.
-- [ ] **Step 2:** rodar → FAIL.  **Step 3:** implementar.  **Step 4:** → PASS.
-- [ ] **Step 5: Commit** `feat(ops-control): load generator`.
+- [x] **Step 2:** rodar → FAIL.  **Step 3:** implementar.  **Step 4:** → PASS.
+- [x] **Step 5: Commit** `feat(ops-control): load generator`.
 
 ### Task 3: UI — Mission Control, Developer Portal e Trace Explorer
 
@@ -105,9 +105,9 @@
 
 - `grafana.ts`: `traceQuery({service?, onlyErrors, minDurationMs?, status?})`, `isTraceId(s)` (1 a 32 hex), `exploreUrl(base, query, from)`.
 
-- [ ] **Step 1: Testes que falham:** badges por estado com o motivo; bloqueado no lite; falha de rede mantém a última foto e avisa que está desatualizada; `exploreUrl` decodifica para o painel do Tempo; traceId inválido não abre nada.
-- [ ] **Step 2:** implementar; `npm test` e `npm run build` → PASS.
-- [ ] **Step 3: Commit** `feat(ui): Mission Control, Developer Portal e Trace Explorer`.
+- [x] **Step 1: Testes que falham:** badges por estado com o motivo; bloqueado no lite; falha de rede mantém a última foto e avisa que está desatualizada; `exploreUrl` decodifica para o painel do Tempo; traceId inválido não abre nada.
+- [x] **Step 2:** implementar; `npm test` e `npm run build` → PASS.
+- [x] **Step 3: Commit** `feat(ui): Mission Control, Developer Portal e Trace Explorer`.
 
 ### Task 4: UI — Load Generator
 
@@ -116,9 +116,9 @@
 - Modify: `events.ts` (`subscribe` aceita `onLoad`), `api.ts`, `types.ts`
 - Test: `pages/LoadGenerator.test.tsx`
 
-- [ ] **Step 1: Testes que falham:** envia o corpo do contrato; botão "Inundar um endpoint" zera os outros pesos; a série do `GET` continua com o SSE sem duplicar segundos; no lite, os três pesos ficam bloqueados; aviso quando o erro de base é ≥ 1% (impede a recuperação verificada).
-- [ ] **Step 2:** implementar → PASS.
-- [ ] **Step 3: Commit** `feat(ui): Load Generator`.
+- [x] **Step 1: Testes que falham:** envia o corpo do contrato; botão "Inundar um endpoint" zera os outros pesos; a série do `GET` continua com o SSE sem duplicar segundos; no lite, os três pesos ficam bloqueados; aviso quando o erro de base é ≥ 1% (impede a recuperação verificada).
+- [x] **Step 2:** implementar → PASS.
+- [x] **Step 3: Commit** `feat(ui): Load Generator`.
 
 ### Task 5: E2E, medição e documentação
 
@@ -126,8 +126,8 @@
 - Create: `scripts/ops-e2e.sh`
 - Modify: `scripts/test-scripts.sh`, `Makefile` (`ops-e2e`), `README.md`, o design (10.2)
 
-- [ ] **Step 1:** `scripts/ops-e2e.sh full` com a stack no ar: portal e os Swaggers respondem; carga de 30 s atinge ≥ 90% do alvo; as métricas da fintech sobem no Prometheus; `redis-down` leva o Redis a DOWN e a correção o traz de volta; parar a carga remove as regras de base.
-- [ ] **Step 2:** o mesmo em `lite`.
-- [ ] **Step 3:** `scripts/measure-memory.sh` com carga ligada, dentro do limite.
-- [ ] **Step 4:** telas conferidas no navegador, inclusive o Trace Explorer abrindo um trace no Grafana.
-- [ ] **Step 5: Commit** `test: E2E da Fase 3 e documentação`.
+- [x] **Step 1:** `scripts/ops-e2e.sh full` com a stack no ar: portal e os Swaggers respondem; carga de 30 s atinge ≥ 90% do alvo; as métricas da fintech sobem no Prometheus; `redis-down` leva o Redis a DOWN e a correção o traz de volta; parar a carga remove as regras de base.
+- [x] **Step 2:** o mesmo em `lite`.
+- [x] **Step 3:** `scripts/measure-memory.sh` com carga ligada, dentro do limite.
+- [x] **Step 4:** telas conferidas no navegador, inclusive o Trace Explorer abrindo um trace no Grafana.
+- [x] **Step 5: Commit** `test: E2E da Fase 3 e documentação`.

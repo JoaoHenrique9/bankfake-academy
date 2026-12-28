@@ -236,6 +236,7 @@ LITE_FULL_ONLY=$(jq '[.[] | select(.profile == "full")] | length' "$DIR/chaos-si
 out=$(DRY_RUN=1 "$DIR/chaos-e2e.sh" lite 2>&1); t "dry-run chaos lite rc 0" 0 $?
 t "dry-run chaos lite: SKIP das falhas full" "$LITE_FULL_ONLY" "$(grep -c '^SKIP .*requer perfil completo' <<<"$out")"
 t "dry-run chaos lite: OK das falhas lite" "$((22 - LITE_FULL_ONLY))" "$(grep -c '^OK   ' <<<"$out")"
+t "todos os scripts .sh sao executaveis" "" "$(find "$DIR" -name '*.sh' ! -perm -u+x)"
 out=$(DRY_RUN=1 "$DIR/measure-memory.sh" lite 2>&1); t "dry-run memoria rc 0" 0 $?
 
 echo; [ "$FAILED" -eq 0 ] && echo "Todos os testes passaram" || echo "$FAILED teste(s) falharam"

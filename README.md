@@ -56,6 +56,7 @@ PowerShell, no cmd, no Linux e no macOS; só é preciso o Docker. Com a stack no
 ```
 docker compose --profile tools run --rm runner scripts/smoke-e2e.sh full
 docker compose --profile tools run --rm runner scripts/chaos-e2e.sh full
+docker compose --profile tools run --rm runner scripts/ops-e2e.sh full
 docker compose --profile tools run --rm runner scripts/measure-memory.sh full
 docker compose --profile tools run --rm -e ONLY=redis-down,cpu-spike runner scripts/chaos-e2e.sh full
 ```
@@ -89,6 +90,7 @@ make down      # derruba tudo, inclusive serviços de perfil
 | `make down`     | Derruba os containers                                       |
 | `make test`     | Executa os testes Maven (`mvn -B test`)                     |
 | `make smoke`    | Executa o teste de fumaça ponta a ponta (`scripts/smoke-e2e.sh full`)  |
+| `make ops-e2e`  | Testa o Mission Control, o Load Generator e o portal, perfil full (`scripts/ops-e2e.sh full`) |
 | `make chaos-e2e` | Injeta e corrige cada falha do catálogo, perfil full (`scripts/chaos-e2e.sh full`) |
 
 ## Configuração
@@ -118,7 +120,7 @@ em máquinas compartilhadas ou de produção.
 ## Plano de controle (Fase 2)
 
 O ops-control injeta e corrige falhas na stack. Você opera pela UI **ops-center**, em
-<http://localhost:8000> (porta publicada só em `127.0.0.1`), com duas telas:
+<http://localhost:8000> (porta publicada só em `127.0.0.1`). Duas telas são desta fase:
 
 - **Sandbox** (`#/sandbox`): um botão por falha do catálogo, mais a regra de endpoint personalizada.
 - **Chaos Center** (`#/chaos`): ativa várias falhas ao mesmo tempo, mostra as ativas e desliga uma a uma ou todas.
@@ -183,6 +185,36 @@ perfil full rodando em lite.
 
 Última execução (sandbox de nuvem, perfil full): **20 OK, 0 FAIL, 2 SKIP** (`packet-loss` e `network-delay`).
 
+## Operação (Fase 3)
+
+Quatro telas novas na mesma UI, <http://localhost:8000>:
+
+- **Mission Control** (`#/mission`, tela inicial): saúde de cada componente do perfil, taxa de requisições,
+  erros, latência p99, CPU, memória e alertas do Prometheus.
+- **Load Generator** (`#/load`): gera tráfego pelo api-gateway com resultados ao vivo.
+- **Developer Portal** (`#/portal`): links para o Swagger de cada serviço e para as ferramentas.
+- **Trace Explorer** (`#/traces`): abre a busca de traces, ou um trace pelo ID, no Grafana (<http://localhost:3000>).
+
+### Limites do Load Generator
+
+| Campo | Limite |
+|-------|--------|
+| Requisições por segundo | 200 (pico: 300) |
+| Usuários simulados | 200 |
+| Duração | 10 s a 1 h |
+| Latência de base | 5000 ms |
+| Erros (cada percentual) | 50% |
+
+Só uma carga roda por vez. A latência e os erros de base usam as mesmas regras de endpoint do Chaos Center e saem quando
+a carga termina ou é parada. Medido na sandbox de nuvem, perfil full: 200 req/s com picos de 300,
+sem resposta 5xx (p99 de 0,5 a 1,4 s). Numa máquina mais fraca, a própria carga pode saturar a stack antes disso.
+
+**Traces sob carga alta:** até 60 req/s o Tempo guarda todos os traces. Acima disso ele recusa parte dos traces
+novos, inteiros, para caber na memória (`max_traces_per_user` em `infra/tempo/tempo.yaml`). Se uma requisição feita
+durante uma carga alta não aparecer no Trace Explorer, repita com menos carga.
+
+`make ops-e2e` (ou `scripts/ops-e2e.sh lite`) testa tudo isso com a stack no ar.
+
 ## Verificação ponta a ponta
 
 Pré-requisitos: `curl`, `jq` e `docker compose` no host; a stack já no ar.
@@ -192,6 +224,7 @@ make up && scripts/smoke-e2e.sh full                 # perfil completo
 make down && make up-lite && scripts/smoke-e2e.sh lite
 scripts/measure-memory.sh full                       # ~2 min de carga leve + docker stats
 scripts/measure-memory.sh lite
+make ops-e2e                                        # telas de operação (perfil full)
 make chaos-e2e                                      # catálogo de falhas (perfil full)
 scripts/test-scripts.sh                              # testa os próprios scripts (sem docker)
 ```
@@ -209,24 +242,27 @@ Traces, logs e métricas levam alguns segundos para aparecer; o script faz polli
 total passar de 5,3 GB (`full`) ou 3,2 GB (`lite`). Os "GB" do orçamento são tratados como GiB
 (5,3 × 1024 = 5427,2 MiB e 3,2 × 1024 = 3276,8 MiB), a mesma base binária do `docker stats`.
 
-Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5266 MiB** (alvo 5300),
-**lite = 3040 MiB** (alvo 3200). Composição: dados 272 (postgres 160, redis 64, toxiproxy 48);
-serviços Java 448 cada (6 no full = 2688; 3 no lite = 1344); kafka 700 e banco externo simulado 150
+Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5298 MiB** (alvo 5300),
+**lite = 3168 MiB** (alvo 3200). Composição: dados 320 (postgres 208, redis 64, toxiproxy 48);
+serviços Java: account e transfer 512 cada, api-gateway 400, os outros 448 cada (2768 no full, 1424 no lite);
+kafka 604 e banco externo simulado 150
 (só full); observabilidade 1120 no full / 1088 no lite (collector 96, tempo/loki/prometheus 256 cada,
 grafana 160, exporters 32 cada: 3 no full, 2 no lite); plano de controle 336 nos dois perfis (ops-control 320 e ops-center 16).
 
-Valores medidos numa sandbox Linux na nuvem, em 2026-12-13 (`docker stats` após 120 s de carga leve):
+Valores medidos numa sandbox Linux na nuvem, em 2026-12-28 (`docker stats` após 60 s de carga leve; no full, a stack
+já tinha passado por cargas de até 300 req/s):
 
 | Perfil | Total medido (MiB) | Limite (MiB) | Maior consumidor | Data |
 |--------|--------------------|--------------|------------------|------|
-| full   | 3905,5             | 5427,2       | account-service (435,0) | 2026-12-13 |
-| lite   | 2101,2             | 3276,8       | account-service (434,0) | 2026-12-13 |
+| full   | 4260,7             | 5427,2       | account-service (476,2) | 2026-12-28 |
+| lite   | 2103,7             | 3276,8       | account-service (443,0) | 2026-12-28 |
 
 Esses números são de uma sandbox Linux. No Docker Desktop (Windows ou macOS) ou no WSL2 podem ser
 diferentes: meça de novo com `scripts/measure-memory.sh full` e `scripts/measure-memory.sh lite`.
 
-Os serviços Java de negócio (account, transfer, fraud, statement e notification) ficaram entre
-~407 e ~435 MiB dos 448 MiB de limite; o api-gateway ficou entre ~351 e ~356 MiB. Com isso, o
-`OOMKilled` pelo cgroup durante a falha `memory-leak` é esperado: é o que a falha faz, e o container
+No full, account e transfer ficaram em ~470 dos 512 MiB; fraud, statement e notification, entre ~425 e ~440 dos
+448 MiB; o api-gateway, em ~339 dos 400 MiB.
+
+O `OOMKilled` pelo cgroup durante a falha `memory-leak` é esperado: é o que a falha faz, e o container
 reinicia. Se um serviço sofrer OOM em outra falha (como `high-latency`), é a folga apertada conhecida
 desses limites, não defeito da falha. O orçamento de 5300 MiB não tem folga para aumentar esses limites.
