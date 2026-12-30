@@ -103,7 +103,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Requisições entre serviços (service graph)",
-      "description": "traces_service_graph_request_total (metrics-generator service-graphs).",
+      "description": "traces_service_graph_request_total (metrics-generator service-graphs). Conta só os traces guardados: sob carga alta há amostragem.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -149,7 +149,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Chamadas por serviço (span metrics)",
-      "description": "traces_spanmetrics_calls_total (metrics-generator span-metrics).",
+      "description": "traces_spanmetrics_calls_total (metrics-generator span-metrics). Conta só os traces guardados: sob carga alta há amostragem.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -195,7 +195,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Spans com erro por serviço",
-      "description": "Spans com status ERROR (span metrics).",
+      "description": "Spans com status ERROR (span metrics). Traces com erro são sempre guardados, então a proporção sobe sob carga alta.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"

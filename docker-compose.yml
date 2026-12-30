@@ -6,7 +6,7 @@
 # Kafka 604m (full), banco externo simulado 150m (full), serviços Java 448m cada, exceto o api-gateway (400m)
 # e account e transfer (512m): estes dois são os que recebem quase toda a carga do Load Generator, e com 448m morriam por falta de memória sem falha injetada.
 # ops-control 320m (lite e full).
-# Somas de mem_limit (teto, não uso): full = 5298 MiB (alvo <= 5300); lite = 3168 MiB (alvo <= 3200).
+# Somas de mem_limit (teto, não uso): full = 5714 MiB (alvo <= 5734, ou 5,6 GiB); lite = 3584 MiB (alvo <= 3584, ou 3,5 GiB).
 
 name: bankfake
 
@@ -444,22 +444,24 @@ services:
   # ---------------------------------------------------------------------------
   # Observabilidade
   # ---------------------------------------------------------------------------
-  # Orçamento de memória (mem_limit): collector 96m + tempo 256m + loki 256m + prometheus 256m
+  # Orçamento de memória (mem_limit): collector 256m + tempo 512m + loki 256m + prometheus 256m
   # + grafana 160m + exporters 32m cada (3 no full = 96m; 2 no lite = 64m)
-  # = 1120m (full) / 1088m (lite).
+  # = 1536m (full) / 1504m (lite).
 
   otel-collector:
     # Imagem scratch (sem shell/wget): sem healthcheck. A extensao health_check (13133) esta
     # habilitada na config, mas nao ha ferramenta no container para consulta-la.
-    image: otel/opentelemetry-collector-contrib:0.116.1
+    # Distribuição "k8s": mesmos componentes que usamos da "contrib", com metade do binário. O executável conta no
+    # limite como cache de páginas; com a contrib em 96m, o kernel o relia do disco sem parar.
+    image: otel/opentelemetry-collector-k8s:0.116.1
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 96m
+    mem_limit: 256m
     environment:
-      GOMEMLIMIT: 72MiB
-    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+      GOMEMLIMIT: 140MiB
+    command: ["--config=/etc/otelcol-k8s/config.yaml"]
     volumes:
-      - ./infra/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./infra/otel-collector/config.yaml:/etc/otelcol-k8s/config.yaml:ro
     ports:
       - "127.0.0.1:4317:4317"
       - "127.0.0.1:4318:4318"
@@ -471,9 +473,9 @@ services:
     image: grafana/tempo:2.7.1
     profiles: ["lite", "full"]
     restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: 512m
     environment:
-      GOMEMLIMIT: 180MiB
+      GOMEMLIMIT: 400MiB
     user: "0"
     command: ["-config.file=/etc/tempo/tempo.yaml"]
     volumes:

@@ -6,10 +6,10 @@
 # dos containers do projeto (nomes bankfake-*); 4) imprime tabela ordenada por uso + total;
 # 5) sai com 1 se o total passar do orcamento.
 #
-# Orcamento: 5,3 GB (full) e 3,2 GB (lite). Os "GB" do orcamento sao tratados como GiB:
-# limite = GB * 1024 MiB (full = 5427,2 MiB; lite = 3276,8 MiB), a mesma base binaria do docker stats.
+# Orcamento: 5,6 GB (full) e 3,5 GB (lite). Os "GB" do orcamento sao tratados como GiB:
+# limite = GB * 1024 MiB (full = 5734,4 MiB; lite = 3584,0 MiB), a mesma base binaria do docker stats.
 #
-# Os mem_limit somam 5298 MiB (full) e 3168 MiB (lite), incluindo ops-control (320m) e ops-center (16m).
+# Os mem_limit somam 5714 MiB (full) e 3584 MiB (lite), incluindo ops-control (320m) e ops-center (16m).
 #
 # Variaveis: LOAD_SECONDS, GATEWAY_URL, PROJECT_PREFIX (padrao "bankfake-"), DRY_RUN=1,
 #            STATS_INPUT=<arquivo> (usa linhas "nome uso" do arquivo em vez do docker stats).
@@ -47,8 +47,8 @@ to_mib() {
 # limit_mib full|lite -> limite em MiB (GB do orcamento tratado como GiB)
 limit_mib() {
   case "$1" in
-    full) awk 'BEGIN { printf "%.1f\n", 5.3 * 1024 }' ;;
-    lite) awk 'BEGIN { printf "%.1f\n", 3.2 * 1024 }' ;;
+    full) awk 'BEGIN { printf "%.1f\n", 5.6 * 1024 }' ;;
+    lite) awk 'BEGIN { printf "%.1f\n", 3.5 * 1024 }' ;;
     *) return 1 ;;
   esac
 }

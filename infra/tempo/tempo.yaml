@@ -12,7 +12,7 @@ distributor:
           endpoint: 0.0.0.0:4317
 
 # Blocos pequenos: com os padroes (blocos de ate 500 MB, row groups de 100 MB, 4 flushes em paralelo) uma carga
-# alta estourava os 256 MB do container, e ele voltava a morrer a cada boot ao reler o WAL.
+# alta estourava a memoria do container (256 MB na epoca), e ele voltava a morrer a cada boot ao reler o WAL.
 # O bloco fecha em 1 min porque o WAL ganha um arquivo a cada 10 s e todos ficam abertos para completar o bloco: com
 # 5 min (uns 30 arquivos), isso estourava a memoria mesmo com carga leve.
 ingester:
@@ -20,7 +20,7 @@ ingester:
   max_block_bytes: 16000000
   concurrent_flushes: 1
 
-# Juntar blocos custa uns 200 MB de memoria (buffers do parquet), mais do que cabe no container. Com o limite de
+# Juntar blocos custa uns 200 MB de memoria (buffers do parquet), mais do que a folga do container. Com o limite de
 # 1 byte nenhum par de blocos serve para compactar. Nao usar "disabled: true": isso desligaria tambem a retencao.
 compactor:
   compaction:
@@ -48,8 +48,8 @@ storage:
 
 overrides:
   defaults:
-    # Os traces abertos ficam na memoria por 10 a 20 s. Com 2000 abertos o container ja morria; acima de 1200 o Tempo
-    # recusa traces novos inteiros (tempo_discarded_spans_total), o que acontece a partir de uns 60 req/s.
+    # Os traces abertos ficam na memoria por 10 a 20 s. O coletor ja amostra sob carga alta; este limite e a ultima
+    # defesa: acima dele o Tempo recusa traces novos inteiros (tempo_discarded_spans_total) em vez de morrer.
     ingestion:
       max_traces_per_user: 1200
     metrics_generator:

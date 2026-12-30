@@ -116,7 +116,7 @@ Todo container tem `mem_limit` no Compose. Números são metas, a serem validada
 | OTel Collector, Prometheus (retenção 24h, scrape 15s), Loki e Tempo em binário único com retenção curta, Grafana | ~800 MB |
 | Exporters (postgres, redis, kafka) | ~60 MB |
 | UI (estática servida por nginx) | ~20 MB |
-| **Total perfil completo** | **~4,5–5,3 GB** |
+| **Total perfil completo** | **~4,5–5,6 GB** |
 
 **[proposta]** Sem cAdvisor (pesado). CPU/memória por container vêm da Docker Stats API consultada pelo ops-control; CPU/memória/threads das JVMs vêm do Micrometer.
 
@@ -125,7 +125,7 @@ Todo container tem `mem_limit` no Compose. Números são metas, a serem validada
 - **completo [decidido]:** tudo acima.
 - **lite [decidido]:** api-gateway, account-service, transfer-service, Postgres, Redis, Toxiproxy, stack de observabilidade, ops-control, UI. Sem Kafka, fraud, statement, notification, external-bank-mock. **[proposta]** transfer-service lê `bankfake.profile=lite` e pula a chamada de antifraude, transferências interbancárias e a publicação de eventos.
 - **[decidido]** No lite, missões e botões que dependem de componentes ausentes aparecem bloqueados com "requer perfil completo". Cada cenário declara o perfil mínimo.
-- **[proposta]** Meta do lite: ≤ 3,2 GB medidos, para máquinas de 6 GB. Abaixo de 6 GB não é suportado.
+- **[proposta]** Meta do lite: ≤ 3,5 GB medidos, para máquinas de 6 GB. Abaixo de 6 GB não é suportado.
 - Implementação com `profiles:` do Docker Compose. **[construtor]** comandos exatos.
 
 ### 4.4 Plataformas e imagens [proposta]
@@ -373,6 +373,12 @@ Fica para a Fase 4: a tela Home, o modo "só sintomas" do Mission Control e o pr
 - **`memory-leak` vaza também memória direta** depois de encher a heap, para o container continuar terminando em `OOMKilled`.
 - **Tempo sem compactação de blocos e com no máximo 1200 traces abertos.** Juntar blocos custa cerca de 200 MB, mais do que cabe no container. A retenção de 24 h continua. Todos os traces ficam guardados até 60 req/s; acima disso o Tempo recusa parte dos novos, inteiros, em vez de morrer por falta de memória.
 - **WireMock sem diário de requisições**, que crescia sem limite durante a carga.
+
+**Ajustes depois do QA no Windows (2026-12-30):**
+- **Teto de memória do full em 5714 MiB e do lite em 3584 MiB** (eram 5298 e 3168). Coletor com 256 MB e Tempo com 512 MB: com 96 e 256, os dois caíam ou travavam no Docker Desktop. Nenhum serviço foi cortado.
+- **Amostragem no coletor** (`tail_sampling`): todos os traces até ~1500 spans/s; acima disso, erros, traces de mais de 1 s e 20% do resto. Substitui a promessa de guardar tudo até 60 req/s.
+- **Coletor na distribuição `k8s`**, que tem os componentes usados aqui e metade do tamanho da `contrib`. O executável ocupa o limite do container como cache.
+- **Falhas de rede conferidas e com prazo.** O Pumba é parado com SIGTERM (o `rm -f` o matava com a regra ativa), o ops-control confere a regra antes de declarar a correção, e a falha expira em 10 min.
 
 ## 11. Deixado para o construtor
 - Portas, nomes de tópicos (além de `transfer-events` e sua DLQ), estrutura de pacotes, versões exatas de bibliotecas e imagens.

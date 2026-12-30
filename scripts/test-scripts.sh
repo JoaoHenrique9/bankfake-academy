@@ -20,12 +20,12 @@ t "to_mib B" 0.00 "$(to_mib 100B)"
 t "to_mib MB (decimal)" 95.37 "$(to_mib 100MB)"
 t "to_mib kB (decimal)" 0.86 "$(to_mib 900kB)"
 t "to_mib invalida" ERR "$(to_mib abc 2>/dev/null)"
-t "limite full" 5427.2 "$(limit_mib full)"
-t "limite lite" 3276.8 "$(limit_mib lite)"
+t "limite full" 5734.4 "$(limit_mib full)"
+t "limite lite" 3584.0 "$(limit_mib lite)"
 sorted=$(printf 'a 10MiB / 1GiB\nb 1.5GiB / 2GiB\nc 300MiB / 400MiB\n' | parse_stats | awk '{print $2}' | tr '\n' ' ')
 t "ordenacao desc" "b c a " "$sorted"
-printf 'a 3000MiB\nb 1000MiB\n' | parse_stats | report_table 3276.8 >/dev/null 2>&1; t "estouro -> rc 1" 1 $?
-printf 'a 1000MiB\nb 1000MiB\n' | parse_stats | report_table 3276.8 >/dev/null 2>&1; t "dentro -> rc 0" 0 $?
+printf 'a 3000MiB\nb 1000MiB\n' | parse_stats | report_table 3584.0 >/dev/null 2>&1; t "estouro -> rc 1" 1 $?
+printf 'a 1000MiB\nb 1000MiB\n' | parse_stats | report_table 3584.0 >/dev/null 2>&1; t "dentro -> rc 0" 0 $?
 
 # --- poll ---
 # shellcheck source=smoke-e2e.sh

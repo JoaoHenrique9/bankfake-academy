@@ -15,8 +15,32 @@ receivers:
 processors:
   memory_limiter:
     check_interval: 1s
-    limit_mib: 75
-    spike_limit_mib: 20
+    # O container tem 256 MB; o resto fica para o executável em cache. Acima de 128 MB (limit - spike) o coletor
+    # recusa dados novos e o agente tenta de novo, em vez de o container morrer.
+    limit_mib: 160
+    spike_limit_mib: 32
+  # Amostragem no fim do trace. Basta uma regra aceitar: com pouca carga a "volume-baixo" guarda tudo; acima dela
+  # ficam todos os traces com erro ou lentos e 20% do resto.
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 5000
+    # Spans que chegam depois da decisão (ex.: consumidor Kafka atrasado) seguem a decisão do trace.
+    decision_cache:
+      sampled_cache_size: 20000
+      non_sampled_cache_size: 20000
+    policies:
+      - name: erros
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: lentos
+        type: latency
+        latency: {threshold_ms: 1000}
+      - name: volume-baixo
+        type: rate_limiting
+        rate_limiting: {spans_per_second: 1500}
+      - name: resto
+        type: probabilistic
+        probabilistic: {sampling_percentage: 20}
   batch: {}
 
 exporters:
@@ -56,7 +80,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, tail_sampling, batch]
       exporters: [otlp/tempo]
     logs:
       receivers: [otlp]

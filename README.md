@@ -169,6 +169,11 @@ Pumba (`packet-loss` e `network-delay`) ficam indisponíveis quando o Pumba não
 As imagens do Pumba são `gaiaadm/pumba:1.6.0` e `nicolaka/netshoot:v0.13`, configuráveis em
 `ops.pumba.image` e `ops.pumba.tc-image`.
 
+`packet-loss` e `network-delay` expiram em 10 minutos se você não escolher outra duração. O Pumba desfaz a regra no fim do
+prazo mesmo com o ops-control fora do ar, e o ops-control corrige a falha expirada mesmo que o Pumba tenha morrido. Ao
+corrigir, o ops-control confere a rede do transfer-service e apaga a regra que tiver sobrado. Se ela continuar lá, a falha
+aparece como `FAILED` e pode ser corrigida de novo, em vez de aparecer como recuperada.
+
 ### Teste ponta a ponta do catálogo
 
 `make chaos-e2e` (equivale a `scripts/chaos-e2e.sh full`) injeta cada falha disponível e verifica o
@@ -209,9 +214,21 @@ Só uma carga roda por vez. A latência e os erros de base usam as mesmas regras
 a carga termina ou é parada. Medido na sandbox de nuvem, perfil full: 200 req/s com picos de 300,
 sem resposta 5xx (p99 de 0,5 a 1,4 s). Numa máquina mais fraca, a própria carga pode saturar a stack antes disso.
 
-**Traces sob carga alta:** até 60 req/s o Tempo guarda todos os traces. Acima disso ele recusa parte dos traces
-novos, inteiros, para caber na memória (`max_traces_per_user` em `infra/tempo/tempo.yaml`). Se uma requisição feita
-durante uma carga alta não aparecer no Trace Explorer, repita com menos carga.
+**Traces sob carga alta:** o coletor decide quais traces guardar cerca de 10 s depois do início de cada um, então um trace
+leva de 10 a 20 s para aparecer no Trace Explorer. Com pouca carga ele guarda todos. Acima de uns 1500 spans por segundo,
+guarda os traces com erro, os que passam de 1 s e 20% do resto (`tail_sampling` em `infra/otel-collector/config.yaml`).
+Se ainda assim houver mais de 1200 traces abertos, o Tempo recusa os novos, inteiros, para caber na memória
+(`max_traces_per_user` em `infra/tempo/tempo.yaml`). Medido na sandbox de nuvem, perfil full, com requisições de trace
+conhecido enviadas durante a carga:
+
+| Carga | Traces encontrados | Pico de memória do Tempo | Pico do coletor |
+|-------|--------------------|--------------------------|-----------------|
+| 20 req/s | 30 de 30 | 247 MiB | 54 MiB |
+| 50 req/s | 36 de 40 | 327 MiB | 74 MiB |
+| 200 req/s, picos de 300, 10% de erros | 50 de 60 (com erro: 11 de 11) | 343 MiB | 136 MiB |
+
+O dashboard de tracing do Grafana conta só os traces guardados, então sob carga alta ele mostra menos chamadas e uma
+proporção maior de erros do que a real. Os outros dashboards usam as métricas dos serviços e não mudam.
 
 `make ops-e2e` (ou `scripts/ops-e2e.sh lite`) testa tudo isso com a stack no ar.
 
@@ -239,30 +256,30 @@ serviços a jusante, `bankfake_transfers_total` incrementada, `/v3/api-docs` dos
 Traces, logs e métricas levam alguns segundos para aparecer; o script faz polling por até ~40 s.
 
 **Memória:** `measure-memory.sh` soma o uso de `docker stats` (containers `bankfake-*`) e sai com 1 se o
-total passar de 5,3 GB (`full`) ou 3,2 GB (`lite`). Os "GB" do orçamento são tratados como GiB
-(5,3 × 1024 = 5427,2 MiB e 3,2 × 1024 = 3276,8 MiB), a mesma base binária do `docker stats`.
+total passar de 5,6 GB (`full`) ou 3,5 GB (`lite`). Os "GB" do orçamento são tratados como GiB
+(5,6 × 1024 = 5734,4 MiB e 3,5 × 1024 = 3584 MiB), a mesma base binária do `docker stats`.
 
-Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5298 MiB** (alvo 5300),
-**lite = 3168 MiB** (alvo 3200). Composição: dados 320 (postgres 208, redis 64, toxiproxy 48);
+Orçamento por `mem_limit` (teto configurado no Compose, não uso real): **full = 5714 MiB** (alvo 5734),
+**lite = 3584 MiB** (alvo 3584). Composição: dados 320 (postgres 208, redis 64, toxiproxy 48);
 serviços Java: account e transfer 512 cada, api-gateway 400, os outros 448 cada (2768 no full, 1424 no lite);
 kafka 604 e banco externo simulado 150
-(só full); observabilidade 1120 no full / 1088 no lite (collector 96, tempo/loki/prometheus 256 cada,
+(só full); observabilidade 1536 no full / 1504 no lite (collector 256, tempo 512, loki/prometheus 256 cada,
 grafana 160, exporters 32 cada: 3 no full, 2 no lite); plano de controle 336 nos dois perfis (ops-control 320 e ops-center 16).
 
-Valores medidos numa sandbox Linux na nuvem, em 2026-12-28 (`docker stats` após 60 s de carga leve; no full, a stack
+Valores medidos numa sandbox Linux na nuvem, em 2026-12-30 (`docker stats` após 60 s de carga leve; no full, a stack
 já tinha passado por cargas de até 300 req/s):
 
 | Perfil | Total medido (MiB) | Limite (MiB) | Maior consumidor | Data |
 |--------|--------------------|--------------|------------------|------|
-| full   | 4260,7             | 5427,2       | account-service (476,2) | 2026-12-28 |
-| lite   | 2103,7             | 3276,8       | account-service (443,0) | 2026-12-28 |
+| full   | 4158,1             | 5734,4       | account-service (475,7) | 2026-12-30 |
+| lite   | 2161,4             | 3584,0       | account-service (462,0) | 2026-12-30 |
 
 Esses números são de uma sandbox Linux. No Docker Desktop (Windows ou macOS) ou no WSL2 podem ser
 diferentes: meça de novo com `scripts/measure-memory.sh full` e `scripts/measure-memory.sh lite`.
 
-No full, account e transfer ficaram em ~470 dos 512 MiB; fraud, statement e notification, entre ~425 e ~440 dos
-448 MiB; o api-gateway, em ~339 dos 400 MiB.
+No full, account e transfer ficaram entre ~455 e ~475 dos 512 MiB; fraud, statement e notification, entre ~395 e ~415
+dos 448 MiB; o api-gateway, em ~329 dos 400 MiB.
 
 O `OOMKilled` pelo cgroup durante a falha `memory-leak` é esperado: é o que a falha faz, e o container
 reinicia. Se um serviço sofrer OOM em outra falha (como `high-latency`), é a folga apertada conhecida
-desses limites, não defeito da falha. O orçamento de 5300 MiB não tem folga para aumentar esses limites.
+desses limites, não defeito da falha. O orçamento de 5734 MiB quase não tem folga para aumentar esses limites.
