@@ -18,6 +18,7 @@ class FakeFaultHandler implements FaultHandler {
     /** Quando definido, {@link #inject} avisa que entrou e bloqueia até a trava ser aberta. */
     volatile java.util.concurrent.CountDownLatch injectEntered;
     volatile java.util.concurrent.CountDownLatch injectGate;
+    volatile java.time.Duration defaultDuration;
     final AtomicInteger aborted = new AtomicInteger();
     /** Ordem das chamadas: "inject:start", "inject:end", "revert". */
     final List<String> calls = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
@@ -38,6 +39,7 @@ class FakeFaultHandler implements FaultHandler {
         failOnInject = false;
         failOnRevert = false;
         injectError = null;
+        defaultDuration = null;
         aborted.set(0);
         calls.clear();
         java.util.concurrent.CountDownLatch injectLatch = injectGate;
@@ -81,6 +83,11 @@ class FakeFaultHandler implements FaultHandler {
         if (failOnInject) {
             throw new IllegalStateException("boom");
         }
+    }
+
+    @Override
+    public java.util.Optional<java.time.Duration> defaultDuration() {
+        return java.util.Optional.ofNullable(defaultDuration);
     }
 
     @Override

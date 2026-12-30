@@ -5,6 +5,7 @@ import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.exception.NotModifiedException;
 import com.github.dockerjava.api.model.Bind;
+import com.github.dockerjava.api.model.Capability;
 import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.HostConfig;
 import com.github.dockerjava.api.model.Statistics;
@@ -38,6 +39,15 @@ public class DockerGateway {
     static final String DEFAULT_PROJECT = "bankfake";
     static final String PUMBA_LABEL = "bankfake.pumba";
     static final String PUMBA_TARGET_LABEL = "bankfake.pumba.target";
+    static final String NETEM_CLEANUP_LABEL = "bankfake.netem-cleanup";
+    /** Sai com 0 só se conseguiu ler o qdisc e não há (mais) netem. eth0 é a interface que o Pumba usa por padrão. */
+    static final String CLEAR_NETEM_SCRIPT = """
+            q=$(tc qdisc show dev eth0) || exit 2
+            case "$q" in *netem*) ;; *) exit 0 ;; esac
+            tc qdisc del dev eth0 root
+            q=$(tc qdisc show dev eth0) || exit 2
+            case "$q" in *netem*) exit 1 ;; esac
+            """;
     private static final String SOCKET = "/var/run/docker.sock";
 
     private final DockerClient docker;
@@ -48,6 +58,8 @@ public class DockerGateway {
 
     private static final long RECHECK_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5);
     private static final int CHECK_WAIT_SECONDS = 120;
+    /** O Pumba desfaz a regra lançando outro container, o que leva alguns segundos. */
+    private static final int PUMBA_STOP_SECONDS = 20;
     private static final int PULL_WAIT_SECONDS = 600;
 
     /** Relógio e executor do re-check em segundo plano; substituíveis nos testes. */
@@ -328,15 +340,70 @@ public class DockerGateway {
         });
     }
 
-    /** Remove o container Pumba, esteja ele rodando ou já terminado; inexistente é sucesso. */
+    /**
+     * Para e remove o container Pumba, esteja ele rodando ou já terminado; inexistente é sucesso. O stop (SIGTERM)
+     * vem antes porque é nele que o Pumba desfaz a regra de rede: um {@code rm -f} direto o mata com a regra ativa.
+     */
     public void removePumba(String containerId) {
         dockerRun("remover o Pumba " + containerId, () -> {
+            try {
+                docker.stopContainerCmd(containerId).withTimeout(PUMBA_STOP_SECONDS).exec();
+            } catch (NotModifiedException e) {
+                log.debug("Pumba {} já tinha terminado", containerId);
+            } catch (NotFoundException e) {
+                log.info("Container Pumba {} já foi removido", containerId);
+                return;
+            }
             try {
                 docker.removeContainerCmd(containerId).withForce(true).exec();
             } catch (NotFoundException e) {
                 log.info("Container Pumba {} já foi removido", containerId);
             }
         });
+    }
+
+    /**
+     * Garante que a rede do serviço não tem regra {@code netem}: confere, apaga se houver e confere de novo, num
+     * container de vida curta dentro da rede do alvo. Lança {@link AdapterException} se a regra continuar lá, para a
+     * falha não ser dada como corrigida. Com o serviço parado não há o que limpar: a rede dele some junto.
+     */
+    public void clearNetem(String service) {
+        Container target;
+        try {
+            target = find(service);
+        } catch (ContainerNotFoundException e) {
+            log.info("Container de {} não existe; sem regra de rede a limpar", service);
+            return;
+        }
+        if (!"running".equals(target.getState())) {
+            log.info("{} não está em execução ({}); sem regra de rede a limpar", service, target.getState());
+            return;
+        }
+        ensureImage(tcImage);
+        var host = HostConfig.newHostConfig()
+                .withNetworkMode("container:" + target.getId())
+                .withCapAdd(Capability.NET_ADMIN)
+                .withMemory(32L * 1024 * 1024)
+                .withAutoRemove(false);
+        String id = dockerCall("criar a limpeza de rede de " + service, () -> docker.createContainerCmd(tcImage)
+                .withCmd("sh", "-c", CLEAR_NETEM_SCRIPT)
+                .withHostConfig(host)
+                .withLabels(Map.of(NETEM_CLEANUP_LABEL, service))
+                .exec().getId());
+        try {
+            dockerRun("limpar a rede de " + service, () -> docker.startContainerCmd(id).exec());
+            Integer exit = awaitExit(id);
+            if (exit == null || exit != 0) {
+                throw new AdapterException("a regra de rede de " + service + " não foi desfeita (tc terminou com código "
+                        + exit + ")");
+            }
+        } finally {
+            try {
+                docker.removeContainerCmd(id).withForce(true).exec();
+            } catch (RuntimeException e) {
+                log.warn("Não foi possível remover o container de limpeza de rede {}", id, e);
+            }
+        }
     }
 
     /**
@@ -431,7 +498,7 @@ public class DockerGateway {
     }
 
     private Integer awaitExit(String id) {
-        return dockerCall("aguardar o Pumba " + id, () -> {
+        return dockerCall("aguardar o container " + id, () -> {
             try (var callback = docker.waitContainerCmd(id).start()) {
                 return callback.awaitStatusCode(CHECK_WAIT_SECONDS, TimeUnit.SECONDS);
             } catch (java.io.IOException e) {

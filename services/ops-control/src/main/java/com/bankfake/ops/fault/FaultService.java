@@ -99,15 +99,17 @@ public class FaultService {
     }
 
     /** Caminho interno (ex.: regras de endpoint personalizadas): aceita também falhas fora do catálogo. */
-    public ActiveFault injectInternal(String faultId, Map<String, String> params, Integer durationSeconds) {
+    public ActiveFault injectInternal(String faultId, Map<String, String> params, Integer requestedSeconds) {
         FaultHandler handler = handlers.get(faultId);
         if (handler == null) {
             throw new FaultNotFoundException("falha desconhecida: " + faultId);
         }
+        Integer durationSeconds = requestedSeconds != null && requestedSeconds > 0 ? requestedSeconds
+                : handler.defaultDuration().map(d -> (int) d.toSeconds()).orElse(null);
         profileGuard.check(handler.descriptor());
         Map<String, String> effective = withDefaults(handler.descriptor(), params);
         effective.remove(DURATION_PARAM);
-        if (durationSeconds != null && durationSeconds > 0) {
+        if (durationSeconds != null) {
             effective.put(DURATION_PARAM, String.valueOf(durationSeconds));
         }
         profileGuard.checkServices(handler.requiredServices(effective));
@@ -123,7 +125,7 @@ public class FaultService {
                 }
             }
             Instant now = clock.instant();
-            Instant expiresAt = durationSeconds != null && durationSeconds > 0 ? now.plusSeconds(durationSeconds) : null;
+            Instant expiresAt = durationSeconds != null ? now.plusSeconds(durationSeconds) : null;
             ActiveFaultEntity entity = new ActiveFaultEntity(UUID.randomUUID().toString(), faultId,
                     write(effective), now.toEpochMilli(), expiresAt == null ? null : expiresAt.toEpochMilli(),
                     FaultState.INJECTING, write(ActiveFault.Recovery.empty()));

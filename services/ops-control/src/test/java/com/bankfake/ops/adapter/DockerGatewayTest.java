@@ -183,8 +183,89 @@ class DockerGatewayTest {
         RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
         when(docker.removeContainerCmd("gone")).thenReturn(rm);
         when(rm.exec()).thenThrow(new NotFoundException("no such container"));
+        stubStop("gone");
 
         assertThatCode(() -> gateway.removePumba("gone")).doesNotThrowAnyException();
+
+        StopContainerCmd stop = stubStop("gone");
+        when(stop.exec()).thenThrow(new NotFoundException("no such container"));
+        assertThatCode(() -> gateway.removePumba("gone")).doesNotThrowAnyException();
+    }
+
+    private StopContainerCmd stubStop(String id) {
+        StopContainerCmd stop = mock(StopContainerCmd.class, RETURNS_SELF);
+        when(docker.stopContainerCmd(id)).thenReturn(stop);
+        return stop;
+    }
+
+    /** O Pumba só desfaz a regra ao receber SIGTERM: um rm -f direto deixava a rede com a falha para sempre. */
+    @Test
+    void removePumbaStopsItBeforeRemoving() {
+        StopContainerCmd stop = stubStop("p1");
+        RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
+        when(docker.removeContainerCmd("p1")).thenReturn(rm);
+
+        gateway.removePumba("p1");
+
+        var order = org.mockito.Mockito.inOrder(stop, rm);
+        order.verify(stop).exec();
+        order.verify(rm).exec();
+    }
+
+    @Test
+    void removePumbaRemovesOneThatAlreadyExited() {
+        when(stubStop("p1").exec()).thenThrow(new NotModifiedException("já parado"));
+        RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
+        when(docker.removeContainerCmd("p1")).thenReturn(rm);
+
+        gateway.removePumba("p1");
+
+        verify(rm).exec();
+    }
+
+    // ---- limpeza da regra de rede ----
+
+    @Test
+    void clearNetemRunsInsideTheTargetNetworkAndRemovesTheHelper() {
+        stubRun(0);
+        containers(container("tx", "transfer-service", "bankfake", "running"));
+
+        gateway.clearNetem("transfer-service");
+
+        verify(docker).createContainerCmd("nicolaka/netshoot:v0.13");
+        var host = org.mockito.ArgumentCaptor.forClass(com.github.dockerjava.api.model.HostConfig.class);
+        verify(docker.createContainerCmd("x")).withHostConfig(host.capture());
+        assertThat(host.getValue().getNetworkMode()).isEqualTo("container:tx");
+        verify(docker).removeContainerCmd("pumba1");
+    }
+
+    @Test
+    void clearNetemFailsWhenTheRuleSurvivesAndStillRemovesTheHelper() {
+        stubRun(1);
+        containers(container("tx", "transfer-service", "bankfake", "running"));
+
+        assertThatThrownBy(() -> gateway.clearNetem("transfer-service"))
+                .isInstanceOf(AdapterException.class)
+                .hasMessageContaining("não foi desfeita");
+        verify(docker).removeContainerCmd("pumba1");
+    }
+
+    @Test
+    void clearNetemFailsWhenTheHelperDoesNotFinish() {
+        stubRun(null);
+        containers(container("tx", "transfer-service", "bankfake", "running"));
+
+        assertThatThrownBy(() -> gateway.clearNetem("transfer-service")).isInstanceOf(AdapterException.class);
+    }
+
+    @Test
+    void clearNetemSkipsStoppedOrMissingTarget() {
+        containers(container("tx", "transfer-service", "bankfake", "exited"));
+        gateway.clearNetem("transfer-service");
+        containers();
+        gateway.clearNetem("transfer-service");
+
+        verify(docker, never()).createContainerCmd(anyString());
     }
 
     @Test
@@ -199,6 +280,7 @@ class DockerGatewayTest {
         when(list.exec()).thenReturn(List.of(mine, extra));
         RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
         when(docker.removeContainerCmd("p1")).thenReturn(rm);
+        stubStop("p1");
 
         gateway.removePumbaTargeting("transfer-service");
 
@@ -274,6 +356,7 @@ class DockerGatewayTest {
 
         RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
         when(docker.removeContainerCmd("x")).thenReturn(rm);
+        stubStop("x");
         when(rm.exec()).thenThrow(new InternalServerErrorException("boom"));
         assertThatThrownBy(() -> gateway.removePumba("x")).isExactlyInstanceOf(AdapterException.class);
     }
@@ -299,6 +382,9 @@ class DockerGatewayTest {
     }
 
     private WaitContainerResultCallback stubRun(Integer exit) {
+        if (docker.inspectImageCmd("qualquer") == null) {
+            when(docker.inspectImageCmd(anyString())).thenReturn(mock(InspectImageCmd.class)); // imagem já presente
+        }
         containers(container("self", "ops-control", "bankfake", "running"));
         CreateContainerCmd create = mock(CreateContainerCmd.class, RETURNS_SELF);
         CreateContainerResponse created = mock(CreateContainerResponse.class);
@@ -314,6 +400,7 @@ class DockerGatewayTest {
         when(cb.awaitStatusCode(anyLong(), any(TimeUnit.class))).thenReturn(exit);
         RemoveContainerCmd rm = mock(RemoveContainerCmd.class, RETURNS_SELF);
         when(docker.removeContainerCmd("pumba1")).thenReturn(rm);
+        stubStop("pumba1");
         return cb;
     }
 

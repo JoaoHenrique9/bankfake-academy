@@ -7,6 +7,7 @@ import com.bankfake.ops.fault.FaultService;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -15,7 +16,11 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>O id do container Pumba fica em memória (a API de {@link FaultHandler} não devolve estado). Se o
  * ops-control reiniciar, a reversão cai no plano B: remove todo container {@code bankfake.pumba=true}
- * rotulado com {@code bankfake.pumba.target=transfer-service}. O Pumba também se encerra sozinho após {@link #LIFETIME}.
+ * rotulado com {@code bankfake.pumba.target=transfer-service}.
+ *
+ * <p>Toda injeção tem prazo ({@link #LIFETIME} se nenhum foi pedido), com duas redes de segurança independentes: o
+ * Pumba desfaz a regra sozinho no fim do prazo, mesmo com o ops-control fora do ar, e o ops-control corrige a falha
+ * expirada, mesmo que o Pumba tenha morrido.
  */
 public class PumbaFault implements FaultHandler {
 
@@ -46,6 +51,11 @@ public class PumbaFault implements FaultHandler {
         containerId.set(docker.runPumba(args.build(params, target, lifetime), lifetime, SERVICE));
     }
 
+    @Override
+    public Optional<Duration> defaultDuration() {
+        return Optional.of(LIFETIME);
+    }
+
     /** Duração da falha ({@code _durationSeconds}), senão {@link #LIFETIME}. */
     static Duration lifetime(Map<String, String> params) {
         String raw = params.get(FaultService.DURATION_PARAM);
@@ -74,6 +84,7 @@ public class PumbaFault implements FaultHandler {
             docker.removePumba(id);
         }
         docker.removePumbaTargeting(SERVICE);
+        docker.clearNetem(SERVICE);
     }
 
     /** packet-loss e network-delay disputam o mesmo qdisc, então conflitam entre si. */

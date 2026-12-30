@@ -355,8 +355,25 @@ class CatalogTest {
         when(docker.runPumba(anyList(), any(Duration.class), eq("transfer-service"))).thenReturn("pumba-1");
         inject("packet-loss");
         revert("packet-loss");
-        verify(docker).removePumba("pumba-1");
-        verify(docker).removePumbaTargeting("transfer-service");
+        var order = org.mockito.Mockito.inOrder(docker);
+        order.verify(docker).removePumba("pumba-1");
+        order.verify(docker).removePumbaTargeting("transfer-service");
+        order.verify(docker).clearNetem("transfer-service");
+    }
+
+    @Test
+    void pumbaRevertFailsWhenTheNetworkRuleSurvives() {
+        org.mockito.Mockito.doThrow(new com.bankfake.ops.adapter.AdapterException("não foi desfeita"))
+                .when(docker).clearNetem("transfer-service");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> revert("packet-loss"))
+                .isInstanceOf(com.bankfake.ops.adapter.AdapterException.class);
+    }
+
+    @Test
+    void onlyNetworkRuleFaultsExpireByDefault() {
+        assertThat(byId.values()).filteredOn(h -> h.defaultDuration().isPresent())
+                .extracting(h -> h.descriptor().id())
+                .containsExactlyInAnyOrder("packet-loss", "network-delay");
     }
 
     @Test

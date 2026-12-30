@@ -1,6 +1,8 @@
 package com.bankfake.ops.fault;
 
+import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** Um mecanismo de falha do catálogo. {@link #revert} deve ser idempotente. */
@@ -18,6 +20,11 @@ public interface FaultHandler {
      */
     default void rollbackInject(Map<String, String> params) {
         revert(params);
+    }
+
+    /** Prazo aplicado quando quem injeta não pede um; vazio = a falha fica ativa até ser desligada. */
+    default Optional<Duration> defaultDuration() {
+        return Optional.empty();
     }
 
     /** Serviços do Compose que a falha precisa que estejam rodando; o perfil recusa cedo se algum não roda. */

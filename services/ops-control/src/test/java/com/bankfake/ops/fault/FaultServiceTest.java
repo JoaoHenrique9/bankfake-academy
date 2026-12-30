@@ -89,6 +89,23 @@ class FaultServiceTest {
     }
 
     @Test
+    void handlerDefaultDurationExpiresTheFaultUnlessAnotherIsRequested() {
+        redisDown.defaultDuration = java.time.Duration.ofMinutes(10);
+
+        ActiveFault byDefault = service.inject("redis-down", Map.of(), null);
+        assertThat(byDefault.expiresAt()).isEqualTo(byDefault.startedAt().plusSeconds(600));
+        assertThat(byDefault.params()).containsEntry("_durationSeconds", "600");
+
+        repository.deleteAll();
+        ActiveFault requested = service.inject("redis-down", Map.of(), 60);
+        assertThat(requested.expiresAt()).isEqualTo(requested.startedAt().plusSeconds(60));
+
+        redisDown.defaultDuration = null;
+        repository.deleteAll();
+        assertThat(service.inject("redis-down", Map.of(), null).expiresAt()).isNull();
+    }
+
+    @Test
     void sameFaultTwiceIs409AndInjectsOnce() {
         service.inject("redis-down", Map.of(), null);
 
