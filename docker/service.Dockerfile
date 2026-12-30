@@ -75,8 +75,10 @@ ENV JAVA_OPTS="-Xmx176m -XX:+UseSerialGC -XX:MaxMetaspaceSize=192m -XX:ReservedC
 ENV MALLOC_ARENA_MAX=2
 
 # Exportação OpenTelemetry padrão (o Compose sobrescreve o que for específico por serviço,
-# como OTEL_SERVICE_NAME).
-ENV OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+# como OTEL_SERVICE_NAME). Spans enviados a cada 1 s (o padrão é 5 s): as rajadas de 5 s passavam do limite por segundo
+# da amostragem do coletor e descartavam traces mesmo com pouca carga.
+ENV OTEL_BSP_SCHEDULE_DELAY=1000 \
+    OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
     OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf \
     OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_CAPTURE_MDC_ATTRIBUTES=requestId,userId \
     OTEL_LOGS_EXPORTER=otlp \

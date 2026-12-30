@@ -223,9 +223,11 @@ conhecido enviadas durante a carga:
 
 | Carga | Traces encontrados | Pico de memória do Tempo | Pico do coletor |
 |-------|--------------------|--------------------------|-----------------|
-| 20 req/s | 30 de 30 | 247 MiB | 54 MiB |
-| 50 req/s | 36 de 40 | 327 MiB | 74 MiB |
-| 200 req/s, picos de 300, 10% de erros | 50 de 60 (com erro: 11 de 11) | 343 MiB | 136 MiB |
+| 20 req/s | 60 de 60 | 314 MiB | 62 MiB |
+| 50 req/s | 38 de 40 | 274 MiB | 86 MiB |
+| 200 req/s, picos de 300 | 32 de 50 | 334 MiB | 136 MiB |
+
+Num teste anterior com 10% de erros a 200 req/s, os 11 traces com erro procurados foram encontrados.
 
 O dashboard de tracing do Grafana conta só os traces guardados, então sob carga alta ele mostra menos chamadas e uma
 proporção maior de erros do que a real. Os outros dashboards usam as métricas dos serviços e não mudam.
